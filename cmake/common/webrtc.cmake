@@ -32,6 +32,8 @@ block()
   set(CMAKE_COMPILE_WARNING_AS_ERROR OFF)
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)
   set(BUILD_SHARED_LIBS OFF)
+  # usrsctp has its own struct inpcb, which clashes with the one in Apple's modules.
+  set(CMAKE_XCODE_ATTRIBUTE_CLANG_ENABLE_MODULES NO)
   FetchContent_MakeAvailable(libdatachannel)
 endblock()
 
@@ -47,3 +49,12 @@ foreach(
     endif()
   endif()
 endforeach()
+
+# OBS's dependencies for Windows and macOS hold an older libdatachannel. Its
+# headers must not be found before the ones of the version built here.
+target_include_directories(
+  datachannel-static
+  BEFORE
+  PRIVATE "${libdatachannel_SOURCE_DIR}/deps/libjuice/include" "${libdatachannel_SOURCE_DIR}/deps/libsrtp/include"
+)
+target_include_directories(${CMAKE_PROJECT_NAME} BEFORE PRIVATE "${libdatachannel_SOURCE_DIR}/include")

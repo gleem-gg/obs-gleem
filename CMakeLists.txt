@@ -31,13 +31,13 @@ include(webrtc)
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
   PRIVATE
+    LibDataChannel::LibDataChannelStatic
     OBS::libobs
     OBS::obs-frontend-api
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
     CURL::libcurl
-    LibDataChannel::LibDataChannelStatic
 )
 
 target_compile_options(

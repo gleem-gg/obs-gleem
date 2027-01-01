@@ -28,10 +28,30 @@ size_t write_body(char *data, size_t size, size_t count, void *user)
 	return size * count;
 }
 
+struct Cancel {
+	CURL *curl;
+	const std::atomic<bool> *flag;
+	CancelWhen when;
+};
+
+int check_cancel(void *user, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+{
+	const auto *cancel = static_cast<const Cancel *>(user);
+	if (!cancel->flag->load())
+		return 0;
+	if (cancel->when == CancelWhen::Anytime)
+		return 1;
+	// Zero until the connection, TLS included, is ready to send on.
+	curl_off_t ready = 0;
+	curl_easy_getinfo(cancel->curl, CURLINFO_PRETRANSFER_TIME_T, &ready);
+	return ready == 0 ? 1 : 0;
+}
+
 } // namespace
 
 HttpResponse http_request(const std::string &method, const std::string &url, const std::vector<std::string> &headers,
-			  const std::string &body, long timeout_ms)
+			  const std::string &body, long timeout_ms, const std::atomic<bool> *cancel,
+			  CancelWhen cancel_when)
 {
 	HttpResponse response;
 
@@ -59,6 +79,12 @@ HttpResponse http_request(const std::string &method, const std::string &url, con
 	// Use the Windows certificate store, as OBS itself does.
 	curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
 #endif
+	Cancel cancel_check{curl, cancel, cancel_when};
+	if (cancel) {
+		curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+		curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, check_cancel);
+		curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &cancel_check);
+	}
 	if (header_list)
 		curl_easy_setopt(curl, CURLOPT_HTTPHEADER, header_list);
 
@@ -67,6 +93,10 @@ HttpResponse http_request(const std::string &method, const std::string &url, con
 		curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
 		curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
 	} else if (method != "GET") {
+		if (!body.empty()) {
+			curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+			curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
+		}
 		curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
 	}
 

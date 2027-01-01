@@ -17,9 +17,18 @@
  */
 
 #include "gleem-account.hpp"
+#include "gleem-dock.hpp"
+#include "layers-source.hpp"
 #include "log-redact.hpp"
+#include "native-scenes.hpp"
+#include "overlay-source.hpp"
+#include "scene-menu.hpp"
+#include "scene-switcher.hpp"
+#include "settings-dialog.hpp"
+#include "sidekick-controls.hpp"
 #include "sidekick-source.hpp"
-#include "sign-in-dialog.hpp"
+#include "slot-source.hpp"
+#include "source-common.hpp"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -46,17 +55,34 @@ bool obs_module_load(void)
 	install_log_redaction();
 
 	GleemAccount::instance().load();
+	GleemAccount::instance().set_changed_callback(refresh_gleem_properties);
 	register_sidekick_source();
+	register_overlay_source();
+	register_slot_source();
+	register_layers_source();
+	native_scenes::start();
+	start_scene_menu();
+	SceneSwitcher::instance().load();
+	register_gleem_dock();
 	obs_frontend_add_tools_menu_item(
-		obs_module_text("Gleem.Menu.Account"), [](void *) { SignInDialog::run(); }, nullptr);
+		obs_module_text("Gleem.Menu.Settings"), [](void *) { show_settings_dialog(); }, nullptr);
 
 	obs_log(LOG_INFO, "loaded (version %s)", PLUGIN_VERSION);
 	return true;
 }
 
+void obs_module_post_load(void)
+{
+	SceneSwitcher::instance().register_vendor();
+}
+
 void obs_module_unload(void)
 {
+	stop_scene_menu();
+	native_scenes::stop();
+	SceneSwitcher::instance().unload();
 	GleemAccount::instance().shutdown();
+	SidekickControls::instance().shutdown();
 	remove_log_redaction();
 	curl_global_cleanup();
 	obs_log(LOG_INFO, "unloaded");

@@ -11,8 +11,9 @@ set(GLEEM_OAUTH_CLIENT_ID "gla_ze30f3k4" CACHE STRING "OAuth client id of the Gl
 set(GLEEM_API_URL "https://gleem.gg" CACHE STRING "Default gleem.gg base URL")
 
 # Install into the per-user plugin directory instead of the system one. Inside
-# the OBS Flatpak sandbox XDG_CONFIG_HOME points at
-# ~/.var/app/com.obsproject.Studio/config, which is where Flatpak OBS looks.
+# the OBS Flatpak sandbox XDG_DATA_HOME points at
+# ~/.var/app/com.obsproject.Studio/data, which is where Flatpak OBS looks. Needs
+# OBS 33: older versions only look in XDG_CONFIG_HOME, which is now legacy.
 option(LINUX_PORTABLE "Install into the per-user OBS plugin directory (Linux)" OFF)
 
 include(compilerconfig)
@@ -54,6 +55,17 @@ target_sources(
   ${CMAKE_PROJECT_NAME}
   PRIVATE
     src/plugin-main.cpp
+    src/gleem-dock.cpp
+    src/gleem-dock.hpp
+    src/irl-device.cpp
+    src/irl-device.hpp
+    src/obs-websocket-api.h
+    src/scene-switcher.cpp
+    src/scene-switcher.hpp
+    src/sidekick-controls.cpp
+    src/sidekick-controls.hpp
+    src/switching-dialog.cpp
+    src/switching-dialog.hpp
     src/gleem-http.cpp
     src/gleem-http.hpp
     src/gleem-account.cpp
@@ -62,6 +74,29 @@ target_sources(
     src/sign-in-dialog.hpp
     src/sidekick-source.cpp
     src/sidekick-source.hpp
+    src/overlay-source.cpp
+    src/overlay-source.hpp
+    src/fmp4.cpp
+    src/fmp4.hpp
+    src/native-feed.cpp
+    src/native-feed.hpp
+    src/layers-source.cpp
+    src/layers-source.hpp
+    src/shape.cpp
+    src/shape.hpp
+    src/slot-source.cpp
+    src/slot-source.hpp
+    src/native-scenes.cpp
+    src/native-scenes.hpp
+    src/native-dialog.cpp
+    src/native-dialog.hpp
+    src/scene-menu.cpp
+    src/scene-menu.hpp
+    src/settings-dialog.cpp
+    src/settings-dialog.hpp
+    src/wheel-guard.hpp
+    src/source-common.cpp
+    src/source-common.hpp
     src/log-redact.cpp
     src/log-redact.hpp
 )
@@ -69,15 +104,12 @@ target_sources(
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
 
 if(LINUX_PORTABLE AND OS_LINUX)
-  if(DEFINED ENV{XDG_CONFIG_HOME} AND NOT "$ENV{XDG_CONFIG_HOME}" STREQUAL "")
-    set(_config_home "$ENV{XDG_CONFIG_HOME}")
+  if(DEFINED ENV{XDG_DATA_HOME} AND NOT "$ENV{XDG_DATA_HOME}" STREQUAL "")
+    set(_data_home "$ENV{XDG_DATA_HOME}")
   else()
-    set(_config_home "$ENV{HOME}/.config")
+    set(_data_home "$ENV{HOME}/.local/share")
   endif()
-  set(_portable "${_config_home}/obs-studio/plugins/${CMAKE_PROJECT_NAME}")
-  install(
-    TARGETS ${CMAKE_PROJECT_NAME}
-    LIBRARY DESTINATION "${_portable}/bin/64bit" COMPONENT portable EXCLUDE_FROM_ALL
-  )
+  set(_portable "${_data_home}/obs-studio/plugins/${CMAKE_PROJECT_NAME}")
+  install(TARGETS ${CMAKE_PROJECT_NAME} LIBRARY DESTINATION "${_portable}" COMPONENT portable EXCLUDE_FROM_ALL)
   install(DIRECTORY data/ DESTINATION "${_portable}/data" COMPONENT portable EXCLUDE_FROM_ALL)
 endif()

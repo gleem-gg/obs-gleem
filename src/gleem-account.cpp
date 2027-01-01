@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
+#include <sstream>
 
 #ifndef _WIN32
 #include <sys/stat.h>
@@ -34,11 +35,35 @@
 
 namespace {
 
-constexpr const char *scope = "irl:read";
+constexpr const char *scope = "irl:read overlays:read";
+// What a gleem.gg without overlays:read still knows.
+constexpr const char *fallback_scope = "irl:read";
+// Only asked for once someone turns the controls on.
+constexpr const char *controls_scope = "irl:write";
 constexpr const char *device_grant = "urn:ietf:params:oauth:grant-type:device_code";
 constexpr auto poll_interval = std::chrono::seconds(5);
+// The fastest gleem.gg asks to be polled.
+constexpr auto close_poll_interval = std::chrono::seconds(2);
 // Refresh this long before the access token runs out.
 constexpr int64_t refresh_margin = 60;
+// Opening the properties asks for the overlays; do not fetch them each time.
+constexpr auto overlays_max_age = std::chrono::seconds(10);
+
+bool has_scope(const std::string &scopes, const std::string &scope)
+{
+	return (" " + scopes + " ").find(" " + scope + " ") != std::string::npos;
+}
+
+// `scopes` with those of `more` that it lacks, and without `except`.
+std::string merge_scopes(const std::string &scopes, const std::string &more, const std::string &except = "")
+{
+	std::string merged;
+	std::istringstream all(scopes + " " + more);
+	for (std::string one; all >> one;)
+		if (one != except && !has_scope(merged, one))
+			merged += (merged.empty() ? "" : " ") + one;
+	return merged;
+}
 
 std::string env(const char *name)
 {
@@ -90,6 +115,30 @@ std::string api_error(const HttpResponse &response)
 		}
 	}
 	return "HTTP " + std::to_string(response.status);
+}
+
+// The Developer API's error code, such as insufficient_scope.
+std::string api_error_code(const HttpResponse &response)
+{
+	OBSDataAutoRelease data = parse(response.body);
+	OBSDataAutoRelease error = data ? obs_data_get_obj(data, "error") : nullptr;
+	return error ? obs_data_get_string(error, "code") : "";
+}
+
+FetchResult fetch_result(const HttpResponse &response)
+{
+	// An answer that broke off still has its status.
+	if (response.transport_failed())
+		return FetchResult::Failed;
+	if (response.status == 200)
+		return FetchResult::Ok;
+	if (response.status == 401)
+		return FetchResult::SignedOut;
+	if (response.status == 403 && api_error_code(response) == "insufficient_scope")
+		return FetchResult::MissingScope;
+	if (response.status == 404)
+		return FetchResult::NotFound;
+	return FetchResult::Failed;
 }
 
 } // namespace
@@ -185,10 +234,13 @@ void GleemAccount::load_tokens()
 	refresh_token_ = obs_data_get_string(data, "refresh_token");
 	expires_at_ = obs_data_get_int(data, "expires_at");
 	account_name_ = obs_data_get_string(data, "account_name");
+	scopes_ = obs_data_get_string(data, "scope");
+	controls_ = obs_data_get_bool(data, "controls");
 }
 
 void GleemAccount::save_tokens()
 {
+	std::lock_guard save_lock(save_mutex_);
 	OBSDataAutoRelease data = obs_data_create();
 	{
 		std::lock_guard lock(mutex_);
@@ -197,6 +249,8 @@ void GleemAccount::save_tokens()
 		obs_data_set_string(data, "refresh_token", refresh_token_.c_str());
 		obs_data_set_int(data, "expires_at", expires_at_);
 		obs_data_set_string(data, "account_name", account_name_.c_str());
+		obs_data_set_string(data, "scope", scopes_.c_str());
+		obs_data_set_bool(data, "controls", controls_);
 	}
 
 	char *dir = obs_module_config_path("");
@@ -224,8 +278,16 @@ void GleemAccount::clear_tokens()
 		refresh_token_.clear();
 		expires_at_ = 0;
 		account_name_.clear();
+		scopes_.clear();
+		controls_ = false;
+		want_controls_ = false;
 		devices_.clear();
 		devices_loaded_ = false;
+		last_poll_.reset();
+		overlays_.clear();
+		overlays_result_ = FetchResult::Ok;
+		overlays_fetched_at_ = {};
+		sign_in_count_++;
 	}
 
 	const std::string path = auth_path();
@@ -233,7 +295,7 @@ void GleemAccount::clear_tokens()
 	os_unlink((path + ".bak").c_str());
 }
 
-bool GleemAccount::store_token_response(const std::string &body)
+bool GleemAccount::store_token_response(const std::string &body, const std::string &requested)
 {
 	OBSDataAutoRelease data = parse(body);
 	if (!data)
@@ -248,14 +310,21 @@ bool GleemAccount::store_token_response(const std::string &body)
 	if (expires_in <= 0)
 		expires_in = 3600;
 
+	std::string scopes = obs_data_get_string(data, "scope");
+	if (scopes.empty())
+		scopes = requested;
+
 	std::lock_guard lock(mutex_);
+	// A refresh that names no scopes did not change them.
+	if (!scopes.empty())
+		scopes_ = scopes;
 	access_token_ = access;
 	refresh_token_ = refresh;
 	expires_at_ = now_seconds() + expires_in;
 	return true;
 }
 
-std::string GleemAccount::access_token(bool force_refresh)
+std::string GleemAccount::access_token(bool force_refresh, const std::atomic<bool> *cancel)
 {
 	{
 		std::lock_guard lock(mutex_);
@@ -265,7 +334,11 @@ std::string GleemAccount::access_token(bool force_refresh)
 			return {};
 	}
 
-	std::lock_guard refresh_lock(refresh_mutex_);
+	// Someone else may be refreshing; do not outwait a cancel.
+	std::unique_lock refresh_lock(refresh_mutex_, std::defer_lock);
+	while (!refresh_lock.try_lock_for(std::chrono::milliseconds(100)))
+		if (cancel && *cancel)
+			return {};
 	{
 		std::lock_guard lock(mutex_);
 		if (refresh_token_.empty())
@@ -274,14 +347,14 @@ std::string GleemAccount::access_token(bool force_refresh)
 			return access_token_;
 	}
 
-	if (!refresh_tokens_locked())
+	if (!refresh_tokens_locked(cancel))
 		return {};
 
 	std::lock_guard lock(mutex_);
 	return access_token_;
 }
 
-bool GleemAccount::refresh_tokens_locked()
+bool GleemAccount::refresh_tokens_locked(const std::atomic<bool> *cancel)
 {
 	std::string base;
 	std::string refresh;
@@ -294,7 +367,8 @@ bool GleemAccount::refresh_tokens_locked()
 	const HttpResponse response = http_request(
 		"POST", base + "/oauth/token",
 		{"Accept: application/json", "Content-Type: application/x-www-form-urlencoded"},
-		form_encode({{"grant_type", "refresh_token"}, {"refresh_token", refresh}, {"client_id", client_id()}}));
+		form_encode({{"grant_type", "refresh_token"}, {"refresh_token", refresh}, {"client_id", client_id()}}),
+		10000, cancel, CancelWhen::BeforeSent);
 
 	if (response.status == 200 && store_token_response(response.body)) {
 		save_tokens();
@@ -313,9 +387,17 @@ bool GleemAccount::refresh_tokens_locked()
 	return false;
 }
 
-HttpResponse GleemAccount::api_get(const std::string &path)
+HttpResponse GleemAccount::api_get(const std::string &path, const std::atomic<bool> *cancel)
 {
-	std::string token = access_token();
+	return api_request("GET", path, "", cancel);
+}
+
+// A refused request did nothing yet, so sending it again with a fresh token is
+// fine for commands too.
+HttpResponse GleemAccount::api_request(const std::string &method, const std::string &path, const std::string &body,
+				       const std::atomic<bool> *cancel)
+{
+	std::string token = access_token(false, cancel);
 	if (token.empty()) {
 		HttpResponse response;
 		response.status = 401;
@@ -323,22 +405,36 @@ HttpResponse GleemAccount::api_get(const std::string &path)
 	}
 
 	const std::string url = base_url() + path;
-	HttpResponse response =
-		http_request("GET", url, {"Accept: application/json", "Authorization: Bearer " + token});
+	auto send = [&] {
+		std::vector<std::string> headers{"Accept: application/json", "Authorization: Bearer " + token};
+		if (!body.empty())
+			headers.push_back("Content-Type: application/json");
+		return http_request(method, url, headers, body, 10000, cancel);
+	};
+	HttpResponse response = send();
+	if (mode() != AuthMode::OAuth)
+		return response;
 
 	// The token may have been revoked or rotated elsewhere: one fresh try.
-	if (response.status == 401 && mode() == AuthMode::OAuth) {
-		token = access_token(true);
+	bool refresh = response.status == 401;
+	if (response.status == 403 && api_error_code(response) == "insufficient_scope") {
+		// The creator may have approved more in another OBS, which this
+		// sign-in gets with its next token. Look once per sign-in.
+		std::lock_guard lock(mutex_);
+		refresh = scope_refreshed_for_ != sign_in_count_;
+		scope_refreshed_for_ = sign_in_count_;
+	}
+	if (refresh) {
+		token = access_token(true, cancel);
 		if (!token.empty())
-			response = http_request("GET", url,
-						{"Accept: application/json", "Authorization: Bearer " + token});
+			response = send();
 	}
 	return response;
 }
 
 void GleemAccount::fetch_account_name()
 {
-	const HttpResponse response = api_get("/api/v1/me");
+	const HttpResponse response = api_get("/api/v1/me", &stopping_);
 	OBSDataAutoRelease data = response.status == 200 ? parse(response.body) : nullptr;
 	if (!data)
 		return;
@@ -363,6 +459,7 @@ void GleemAccount::start_sign_in()
 		generation = ++sign_in_generation_;
 		sign_in_ = SignInState();
 		sign_in_.phase = SignInState::Phase::Starting;
+		sign_in_polls_left_ = -1;
 	}
 	sign_in_thread_ = std::thread(&GleemAccount::sign_in_loop, this, generation);
 }
@@ -376,6 +473,20 @@ void GleemAccount::cancel_sign_in()
 			sign_in_.phase = SignInState::Phase::Idle;
 	}
 	wake_.notify_all();
+}
+
+void GleemAccount::finish_sign_in()
+{
+	{
+		std::lock_guard lock(mutex_);
+		want_controls_ = false;
+		if (sign_in_.phase == SignInState::Phase::Waiting) {
+			// Two, as the first may be told to slow down.
+			sign_in_polls_left_ = 2;
+			return;
+		}
+	}
+	cancel_sign_in();
 }
 
 SignInState GleemAccount::sign_in_state() const
@@ -397,10 +508,26 @@ void GleemAccount::sign_in_loop(uint64_t generation)
 		sign_in_.error = message;
 	};
 
-	const HttpResponse start =
-		http_request("POST", base + "/oauth/device_authorization",
-			     {"Accept: application/json", "Content-Type: application/x-www-form-urlencoded"},
-			     form_encode({{"client_id", client}, {"scope", scope}}));
+	auto request_code = [&](const char *scopes) {
+		return http_request("POST", base + "/oauth/device_authorization",
+				    {"Accept: application/json", "Content-Type: application/x-www-form-urlencoded"},
+				    form_encode({{"client_id", client}, {"scope", scopes}}), 10000, &stopping_);
+	};
+	// Approving again keeps what was approved before.
+	bool want_controls;
+	std::string scopes;
+	{
+		std::lock_guard lock(mutex_);
+		want_controls = want_controls_;
+		scopes = merge_scopes(scope, scopes_ + " " + (want_controls ? controls_scope : ""));
+	}
+	HttpResponse start = request_code(scopes.c_str());
+	for (const std::string &fewer : {merge_scopes(scopes, "", "overlays:read"), std::string(fallback_scope)}) {
+		if (start.status != 400 || oauth_error(start) != "invalid_scope" || fewer == scopes)
+			continue;
+		scopes = fewer;
+		start = request_code(scopes.c_str());
+	}
 	OBSDataAutoRelease started = start.status == 200 ? parse(start.body) : nullptr;
 	if (!started) {
 		obs_log(LOG_WARNING, "Gleem sign-in could not start: %s",
@@ -435,6 +562,12 @@ void GleemAccount::sign_in_loop(uint64_t generation)
 				       [&] { return stopping_ || sign_in_generation_ != generation; });
 			if (stopping_ || sign_in_generation_ != generation)
 				return;
+			if (sign_in_polls_left_ == 0) {
+				sign_in_.phase = SignInState::Phase::Idle;
+				return;
+			}
+			if (sign_in_polls_left_ > 0)
+				sign_in_polls_left_--;
 		}
 
 		if (std::chrono::steady_clock::now() > deadline) {
@@ -446,26 +579,46 @@ void GleemAccount::sign_in_loop(uint64_t generation)
 			"POST", base + "/oauth/token",
 			{"Accept: application/json", "Content-Type: application/x-www-form-urlencoded"},
 			form_encode(
-				{{"grant_type", device_grant}, {"device_code", device_code}, {"client_id", client}}));
+				{{"grant_type", device_grant}, {"device_code", device_code}, {"client_id", client}}),
+			10000, &stopping_, CancelWhen::BeforeSent);
 
 		if (poll.transport_failed())
 			continue;
 
 		if (poll.status == 200) {
-			if (!store_token_response(poll.body)) {
-				fail(obs_module_text("Gleem.SignIn.StartFailed"));
-				return;
+			{
+				// Approving again happens next to a sign-in in use: a
+				// refresh of the old one must not end up on top.
+				std::lock_guard refresh_lock(refresh_mutex_);
+				if (!store_token_response(poll.body, scopes)) {
+					fail(obs_module_text("Gleem.SignIn.StartFailed"));
+					return;
+				}
+				if (want_controls) {
+					std::lock_guard lock(mutex_);
+					controls_ = true;
+					want_controls_ = false;
+				}
+				save_tokens();
 			}
 			fetch_account_name();
 			save_tokens();
+			std::function<void()> changed;
 			{
 				std::lock_guard lock(mutex_);
 				if (sign_in_generation_ == generation)
 					sign_in_.phase = SignInState::Phase::Done;
+				changed = changed_;
 				poll_now_ = true;
+				overlays_fetched_at_ = {};
+				overlays_result_ = FetchResult::Ok;
+				last_poll_.reset();
+				sign_in_count_++;
 			}
 			obs_log(LOG_INFO, "Signed in to Gleem as %s", account_name().c_str());
 			wake_.notify_all();
+			if (changed)
+				changed();
 			return;
 		}
 
@@ -526,31 +679,37 @@ bool GleemAccount::refresh_devices(std::string &error)
 		return false;
 	}
 
-	const HttpResponse response = api_get("/api/v1/irl/devices");
-	if (response.status != 200) {
-		error = api_error(response);
-		return false;
+	DevicePoll poll;
+	poll.sign_in = sign_in_count();
+	const HttpResponse response = api_get("/api/v1/irl/devices", &stopping_);
+	poll.at = std::chrono::steady_clock::now();
+	poll.result = fetch_result(response);
+	if (poll.result != FetchResult::Ok) {
+		poll.error = api_error(response);
+		// See refresh_overlays().
+		if (poll.result == FetchResult::SignedOut && signed_in())
+			poll.result = FetchResult::Failed;
+	} else if (!parse_irl_devices(response.body, poll.devices)) {
+		poll.result = FetchResult::Failed;
+		poll.error = "Unexpected answer from gleem.gg";
 	}
 
-	OBSDataAutoRelease data = parse(response.body);
-	OBSDataArrayAutoRelease list = data ? obs_data_get_array(data, "data") : nullptr;
-	if (!list) {
-		error = "Unexpected answer from gleem.gg";
+	std::function<void(const DevicePoll &)> polled;
+	{
+		std::lock_guard lock(mutex_);
+		// Someone signed in or out meanwhile: this answers the old sign-in.
+		if (poll.sign_in != sign_in_count_)
+			return true;
+		last_poll_ = poll;
+		polled = polled_;
+	}
+	if (polled)
+		polled(poll);
+	if (poll.result != FetchResult::Ok) {
+		error = poll.error;
 		return false;
 	}
-
-	std::vector<IrlDevice> devices;
-	for (size_t i = 0; i < obs_data_array_count(list); i++) {
-		OBSDataAutoRelease item = obs_data_array_item(list, i);
-		IrlDevice device;
-		device.uuid = obs_data_get_string(item, "uuid");
-		device.name = obs_data_get_string(item, "name");
-		device.online = obs_data_get_bool(item, "online");
-		OBSDataAutoRelease ingest = obs_data_get_obj(item, "ingest");
-		device.publishing = ingest && obs_data_get_bool(ingest, "publishing");
-		if (!device.uuid.empty())
-			devices.push_back(std::move(device));
-	}
+	std::vector<IrlDevice> devices = std::move(poll.devices);
 
 	std::function<void()> changed;
 	{
@@ -564,17 +723,17 @@ bool GleemAccount::refresh_devices(std::string &error)
 		devices_ = std::move(devices);
 		devices_loaded_ = true;
 		if (!same)
-			changed = devices_changed_;
+			changed = changed_;
 	}
 	if (changed)
 		changed();
 	return true;
 }
 
-void GleemAccount::set_devices_changed_callback(std::function<void()> callback)
+void GleemAccount::set_changed_callback(std::function<void()> callback)
 {
 	std::lock_guard lock(mutex_);
-	devices_changed_ = std::move(callback);
+	changed_ = std::move(callback);
 }
 
 std::vector<IrlDevice> GleemAccount::devices() const
@@ -598,7 +757,8 @@ bool GleemAccount::devices_loaded() const
 	return devices_loaded_;
 }
 
-bool GleemAccount::playback_url(const std::string &uuid, std::string &url, std::string &error)
+bool GleemAccount::playback_url(const std::string &uuid, std::string &url, std::string &error,
+				const std::atomic<bool> *cancel)
 {
 	// The uuid comes from a scene collection file; keep it to a uuid's
 	// characters before it goes into a path.
@@ -607,7 +767,7 @@ bool GleemAccount::playback_url(const std::string &uuid, std::string &url, std::
 		return false;
 	}
 
-	const HttpResponse response = api_get("/api/v1/irl/devices/" + uuid + "/playback");
+	const HttpResponse response = api_get("/api/v1/irl/devices/" + uuid + "/playback", cancel);
 	OBSDataAutoRelease data = response.status == 200 ? parse(response.body) : nullptr;
 	if (!data) {
 		error = api_error(response);
@@ -622,20 +782,224 @@ bool GleemAccount::playback_url(const std::string &uuid, std::string &url, std::
 	return true;
 }
 
-void GleemAccount::watch()
+void GleemAccount::request_overlays()
 {
 	{
 		std::lock_guard lock(mutex_);
-		watchers_++;
+		const auto now = std::chrono::steady_clock::now();
+		if (overlays_wanted_ || (overlays_fetched_at_.time_since_epoch().count() != 0 &&
+					 now - overlays_fetched_at_ < overlays_max_age))
+			return;
+		overlays_wanted_ = true;
 		poll_now_ = true;
 	}
 	wake_.notify_all();
 }
 
-void GleemAccount::unwatch()
+std::vector<OverlayInfo> GleemAccount::overlays() const
+{
+	std::lock_guard lock(mutex_);
+	return overlays_;
+}
+
+FetchResult GleemAccount::overlays_result() const
+{
+	std::lock_guard lock(mutex_);
+	return overlays_result_;
+}
+
+uint64_t GleemAccount::sign_in_count() const
+{
+	std::lock_guard lock(mutex_);
+	return sign_in_count_;
+}
+
+void GleemAccount::refresh_overlays()
+{
+	const uint64_t sign_in = sign_in_count();
+	const HttpResponse response = api_get("/api/v1/overlays", &stopping_);
+	FetchResult result = fetch_result(response);
+	// A refresh that failed for now also ends in a 401; only a sign-in that
+	// is gone counts as signed out.
+	if (result == FetchResult::SignedOut && signed_in())
+		result = FetchResult::Failed;
+
+	std::vector<OverlayInfo> overlays;
+	if (result == FetchResult::Ok) {
+		OBSDataAutoRelease data = parse(response.body);
+		OBSDataArrayAutoRelease list = data ? obs_data_get_array(data, "data") : nullptr;
+		if (!list)
+			result = FetchResult::Failed;
+		for (size_t i = 0; list && i < obs_data_array_count(list); i++) {
+			OBSDataAutoRelease item = obs_data_array_item(list, i);
+			OverlayInfo overlay{obs_data_get_string(item, "id"), obs_data_get_string(item, "name"),
+					    *obs_data_get_string(item, "published_at") != 0};
+			if (!overlay.id.empty())
+				overlays.push_back(std::move(overlay));
+		}
+	}
+	if (result == FetchResult::Failed)
+		obs_log(LOG_WARNING, "Could not load the overlays: %s", api_error(response).c_str());
+
+	std::function<void()> changed;
+	{
+		std::lock_guard lock(mutex_);
+		// Someone signed in or out meanwhile: this answers the old sign-in.
+		if (sign_in != sign_in_count_)
+			return;
+		// A passing failure keeps the list there was.
+		if (result == FetchResult::Failed)
+			overlays = overlays_;
+		if (result != overlays_result_ || overlays != overlays_)
+			changed = changed_;
+		overlays_ = std::move(overlays);
+		overlays_result_ = result;
+		overlays_fetched_at_ = std::chrono::steady_clock::now();
+	}
+	if (changed)
+		changed();
+}
+
+FetchResult GleemAccount::overlay_page(const std::string &id, const std::string &layout, OverlayPage &page,
+				       std::string &error, const std::atomic<bool> *cancel)
+{
+	// The id comes from a scene collection file; keep it to a ulid's
+	// characters before it goes into a path.
+	if (id.empty() ||
+	    id.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos)
+		return FetchResult::NotFound;
+	if (!signed_in())
+		return FetchResult::SignedOut;
+
+	const HttpResponse response = api_get("/api/v1/overlays/" + id, cancel);
+	const FetchResult result = fetch_result(response);
+	if (result != FetchResult::Ok) {
+		error = api_error(response);
+		// A refresh that failed for now also ends in a 401; only a
+		// sign-in that is gone counts as signed out.
+		return result == FetchResult::SignedOut && signed_in() ? FetchResult::Failed : result;
+	}
+
+	OBSDataAutoRelease data = parse(response.body);
+	OBSDataAutoRelease layouts = data ? obs_data_get_obj(data, "layouts") : nullptr;
+	if (!layouts) {
+		error = "Unexpected answer from gleem.gg";
+		return FetchResult::Failed;
+	}
+	OBSDataAutoRelease found = obs_data_get_obj(layouts, layout.c_str());
+	if (!found)
+		return FetchResult::NoLayout;
+
+	page.url = obs_data_get_string(found, "url");
+	page.published = *obs_data_get_string(data, "published_at") != 0;
+	page.width = static_cast<uint32_t>(obs_data_get_int(found, "width"));
+	page.height = static_cast<uint32_t>(obs_data_get_int(found, "height"));
+	if ((page.url.rfind("https://", 0) != 0 && page.url.rfind("http://", 0) != 0) || !page.width || !page.height) {
+		error = "Unexpected answer from gleem.gg";
+		return FetchResult::Failed;
+	}
+	return FetchResult::Ok;
+}
+
+FetchResult GleemAccount::fetch_overlay(const std::string &id, const std::string &path, std::string &body,
+					std::string &error, const std::atomic<bool> *cancel)
+{
+	// As in overlay_page: the id comes from a scene collection file.
+	if (id.empty() ||
+	    id.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos)
+		return FetchResult::NotFound;
+	if (!signed_in())
+		return FetchResult::SignedOut;
+
+	HttpResponse response = api_get("/api/v1/overlays/" + id + path, cancel);
+	const FetchResult result = fetch_result(response);
+	if (result != FetchResult::Ok) {
+		error = api_error(response);
+		return result == FetchResult::SignedOut && signed_in() ? FetchResult::Failed : result;
+	}
+	body = std::move(response.body);
+	return result;
+}
+
+FetchResult GleemAccount::overlay_scene(const std::string &id, const std::string &layout, std::string &json,
+					std::string &error, const std::atomic<bool> *cancel)
+{
+	return fetch_overlay(id, layout == "vertical" ? "/scene/vertical" : "/scene/landscape", json, error, cancel);
+}
+
+FetchResult GleemAccount::overlay_picture(const std::string &id, const std::string &key, std::string &png,
+					  std::string &error, const std::atomic<bool> *cancel)
+{
+	return fetch_overlay(id, "/pictures/" + key, png, error, cancel);
+}
+
+std::optional<DevicePoll> GleemAccount::last_poll() const
+{
+	std::lock_guard lock(mutex_);
+	return last_poll_;
+}
+
+void GleemAccount::set_polled_callback(std::function<void(const DevicePoll &)> callback)
+{
+	std::lock_guard lock(mutex_);
+	polled_ = std::move(callback);
+}
+
+bool GleemAccount::controls() const
+{
+	std::lock_guard lock(mutex_);
+	// Never with a rented machine's token.
+	return env_token_.empty() && controls_ && has_scope(scopes_, controls_scope);
+}
+
+bool GleemAccount::set_controls(bool on)
+{
+	{
+		std::lock_guard lock(mutex_);
+		if (!env_token_.empty() || refresh_token_.empty())
+			return false;
+		if (on && !has_scope(scopes_, controls_scope)) {
+			want_controls_ = true;
+			return false;
+		}
+		controls_ = on;
+	}
+	save_tokens();
+	return true;
+}
+
+HttpResponse GleemAccount::control_device(const std::string &uuid, const std::string &method, const std::string &action,
+					  const std::string &body)
+{
+	HttpResponse response = api_request(method, "/api/v1/irl/devices/" + uuid + action, body, &stopping_);
+	if (fetch_result(response) == FetchResult::MissingScope) {
+		// Taken back on gleem.gg: turning the controls on asks again.
+		{
+			std::lock_guard lock(mutex_);
+			scopes_ = merge_scopes(scopes_, "", controls_scope);
+			controls_ = false;
+		}
+		save_tokens();
+	}
+	return response;
+}
+
+void GleemAccount::watch(bool closely)
+{
+	{
+		std::lock_guard lock(mutex_);
+		watchers_++;
+		close_watchers_ += closely;
+		poll_now_ = true;
+	}
+	wake_.notify_all();
+}
+
+void GleemAccount::unwatch(bool closely)
 {
 	std::lock_guard lock(mutex_);
 	watchers_--;
+	close_watchers_ -= closely;
 }
 
 void GleemAccount::poll_loop()
@@ -644,12 +1008,16 @@ void GleemAccount::poll_loop()
 
 	while (true) {
 		bool wanted;
+		bool overlays_wanted;
 		{
 			std::unique_lock lock(mutex_);
 			if (stopping_)
 				return;
 			poll_now_ = false;
-			wanted = watchers_ > 0 && (!env_token_.empty() || !refresh_token_.empty());
+			const bool has_token = !env_token_.empty() || !refresh_token_.empty();
+			wanted = watchers_ > 0 && has_token;
+			overlays_wanted = overlays_wanted_ && has_token;
+			overlays_wanted_ = false;
 		}
 
 		if (wanted) {
@@ -662,7 +1030,11 @@ void GleemAccount::poll_loop()
 			}
 		}
 
+		if (overlays_wanted)
+			refresh_overlays();
+
 		std::unique_lock lock(mutex_);
-		wake_.wait_for(lock, poll_interval, [&] { return stopping_ || poll_now_; });
+		wake_.wait_for(lock, close_watchers_ > 0 ? close_poll_interval : poll_interval,
+			       [&] { return stopping_ || poll_now_; });
 	}
 }

@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,8 +32,18 @@ struct HttpResponse {
 	bool transport_failed() const { return !error.empty(); }
 };
 
+enum class CancelWhen {
+	Anytime,
+	// Only until the request is on its way, for one whose answer must not get
+	// lost: a refresh token is used up as soon as gleem.gg sees it.
+	BeforeSent,
+};
+
+// Once `cancel` is set, a request in flight gives up within about a second and
+// fails like a transport error.
 HttpResponse http_request(const std::string &method, const std::string &url, const std::vector<std::string> &headers,
-			  const std::string &body = std::string(), long timeout_ms = 10000);
+			  const std::string &body = std::string(), long timeout_ms = 10000,
+			  const std::atomic<bool> *cancel = nullptr, CancelWhen cancel_when = CancelWhen::Anytime);
 
 // application/x-www-form-urlencoded, as the OAuth endpoints take it.
 std::string form_encode(const std::vector<std::pair<std::string, std::string>> &fields);

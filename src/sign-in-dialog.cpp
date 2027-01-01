@@ -19,7 +19,7 @@
 #include "sign-in-dialog.hpp"
 
 #include "gleem-account.hpp"
-#include "sidekick-source.hpp"
+#include "source-common.hpp"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -45,7 +45,7 @@ QString text(const char *key)
 
 } // namespace
 
-SignInDialog::SignInDialog(QWidget *parent) : QDialog(parent, Qt::Dialog)
+SignInDialog::SignInDialog(QWidget *parent, bool approve_again) : QDialog(parent, Qt::Dialog)
 {
 	setWindowTitle(text("Gleem.SignIn.Title"));
 	setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
@@ -92,7 +92,7 @@ SignInDialog::SignInDialog(QWidget *parent) : QDialog(parent, Qt::Dialog)
 	connect(close_, &QPushButton::clicked, this, &QDialog::reject);
 	connect(copy_, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(code_->text()); });
 
-	if (GleemAccount::instance().signed_in())
+	if (GleemAccount::instance().signed_in() && !approve_again)
 		showSignedIn();
 	else
 		startSignIn();
@@ -100,16 +100,20 @@ SignInDialog::SignInDialog(QWidget *parent) : QDialog(parent, Qt::Dialog)
 
 SignInDialog::~SignInDialog()
 {
-	// Closing the dialog while waiting abandons that code.
+	// Closing the dialog while waiting soon abandons that code.
 	if (GleemAccount::instance().sign_in_state().phase != SignInState::Phase::Done)
-		GleemAccount::instance().cancel_sign_in();
+		GleemAccount::instance().finish_sign_in();
 }
 
-void SignInDialog::run()
+void SignInDialog::run(bool approve_again)
 {
 	// One at a time, whether opened from Tools or from a source.
 	static QPointer<SignInDialog> open;
 	if (open) {
+		// "Manage account" may be open: turn it into the approval.
+		const SignInState::Phase phase = GleemAccount::instance().sign_in_state().phase;
+		if (approve_again && phase != SignInState::Phase::Starting && phase != SignInState::Phase::Waiting)
+			open->startSignIn();
 		open->raise();
 		open->activateWindow();
 		return;
@@ -117,10 +121,10 @@ void SignInDialog::run()
 
 	// Parented to the main window like OBS's own dialogs.
 	auto *parent = static_cast<QWidget *>(obs_frontend_get_main_window());
-	open = new SignInDialog(parent);
+	open = new SignInDialog(parent, approve_again);
 	open->setAttribute(Qt::WA_DeleteOnClose);
 	// Open source properties show the account; let them catch up.
-	connect(open, &QDialog::finished, [] { refresh_sidekick_properties(); });
+	connect(open, &QDialog::finished, [] { refresh_gleem_properties(); });
 	open->show();
 }
 
@@ -191,6 +195,8 @@ void SignInDialog::poll()
 		message_->setText(text("Gleem.SignIn.Waiting").arg(QString::fromStdString(state.verification_uri)));
 		if (!browser_opened_) {
 			browser_opened_ = true;
+			// The text and the code need more room than before.
+			adjustSize();
 			QDesktopServices::openUrl(QUrl(QString::fromStdString(state.verification_uri_complete)));
 		}
 		break;

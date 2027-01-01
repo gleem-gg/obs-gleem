@@ -33,11 +33,13 @@ class SignInDialog : public QDialog {
 	Q_OBJECT
 
 public:
-	explicit SignInDialog(QWidget *parent = nullptr);
+	explicit SignInDialog(QWidget *parent = nullptr, bool approve_again = false);
 	~SignInDialog() override;
 
 	// Opens the dialog modally over OBS's main window.
-	static void run();
+	// With `approve_again`, a signed-in creator approves the plugin again, for
+	// permissions their sign-in does not have yet; until then it stays as is.
+	static void run(bool approve_again = false);
 
 private:
 	void showSignedIn();

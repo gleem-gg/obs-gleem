@@ -19,6 +19,7 @@
 #pragma once
 
 #include "gleem-http.hpp"
+#include "irl-device.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -30,14 +31,6 @@
 #include <string>
 #include <thread>
 #include <vector>
-
-struct IrlDevice {
-	std::string uuid;
-	std::string name;
-	bool online = false;
-	// Ingest is receiving the stream, so there is something to pull.
-	bool publishing = false;
-};
 
 // A scene from the Overlay Editor, as the list has it.
 struct OverlayInfo {
@@ -69,6 +62,18 @@ enum class FetchResult {
 	// The overlay exists but is not published in the layout asked for.
 	NoLayout,
 	Failed,
+};
+
+// How one request for the device list went.
+struct DevicePoll {
+	FetchResult result = FetchResult::Failed;
+	// What went wrong, for people.
+	std::string error;
+	// Only with an answer.
+	std::vector<IrlDevice> devices;
+	std::chrono::steady_clock::time_point at;
+	// The sign-in it was made with.
+	uint64_t sign_in = 0;
 };
 
 enum class AuthMode {
@@ -145,13 +150,29 @@ public:
 	FetchResult overlay_picture(const std::string &id, const std::string &key, std::string &png, std::string &error,
 				    const std::atomic<bool> *cancel);
 
+	// Whether this sign-in may and should control the IRL Sidekicks. Turning
+	// it on needs the irl:write scope: without it this returns false, and the
+	// next sign-in or approval asks for it and turns the controls on.
+	bool controls() const;
+	bool set_controls(bool on);
+	// A request that controls an IRL Sidekick: "/commands" or "/bitrate".
+	// Blocks, until OBS quits.
+	HttpResponse control_device(const std::string &uuid, const std::string &method, const std::string &action,
+				    const std::string &body);
+
 	// Goes up when someone signs in or out, so sources try again at once.
 	uint64_t sign_in_count() const;
 
 	// Sources register while they exist, so the list is only polled while
-	// someone needs it.
-	void watch();
-	void unwatch();
+	// someone needs it. `closely` polls as often as gleem.gg allows, for
+	// scene switching; give unwatch() the same.
+	void watch(bool closely = false);
+	void unwatch(bool closely = false);
+
+	// The latest request for the device list; empty before the first one of
+	// this sign-in. The callback gets every one, on the thread that made it.
+	std::optional<DevicePoll> last_poll() const;
+	void set_polled_callback(std::function<void(const DevicePoll &)> callback);
 
 	// Called, from the polling thread, when the device or the overlay list
 	// changed: devices added, renamed, gone on- or offline.
@@ -169,9 +190,12 @@ private:
 	// The access token to send, refreshed first when it is about to expire.
 	std::string access_token(bool force_refresh, const std::atomic<bool> *cancel);
 	bool refresh_tokens_locked(const std::atomic<bool> *cancel);
-	bool store_token_response(const std::string &body);
+	// `requested`: the scopes asked for, for an answer that names none.
+	bool store_token_response(const std::string &body, const std::string &requested = std::string());
 	void fetch_account_name();
 
+	HttpResponse api_request(const std::string &method, const std::string &path, const std::string &body,
+				 const std::atomic<bool> *cancel);
 	HttpResponse api_get(const std::string &path, const std::atomic<bool> *cancel = nullptr);
 
 	void refresh_overlays();
@@ -188,6 +212,13 @@ private:
 	std::string refresh_token_;
 	int64_t expires_at_ = 0;
 	std::string account_name_;
+	// What the sign-in covers, separated by spaces. Empty for one from
+	// before this was kept, until its next refresh.
+	std::string scopes_;
+	bool controls_ = false;
+	// Ask for the controls' scope with the next sign-in.
+	bool want_controls_ = false;
+	std::mutex save_mutex_;
 
 	// Serialises refreshes: the refresh token rotates on every use.
 	std::timed_mutex refresh_mutex_;
@@ -215,5 +246,8 @@ private:
 	std::atomic<bool> stopping_{false};
 	bool poll_now_ = false;
 	int watchers_ = 0;
+	int close_watchers_ = 0;
+	std::optional<DevicePoll> last_poll_;
+	std::function<void(const DevicePoll &)> polled_;
 	std::function<void()> changed_;
 };

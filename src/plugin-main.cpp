@@ -17,11 +17,14 @@
  */
 
 #include "gleem-account.hpp"
+#include "gleem-dock.hpp"
 #include "layers-source.hpp"
 #include "log-redact.hpp"
 #include "native-dialog.hpp"
 #include "native-scenes.hpp"
 #include "overlay-source.hpp"
+#include "scene-switcher.hpp"
+#include "sidekick-controls.hpp"
 #include "sidekick-source.hpp"
 #include "sign-in-dialog.hpp"
 #include "slot-source.hpp"
@@ -60,6 +63,8 @@ bool obs_module_load(void)
 	native_scenes::start();
 	obs_frontend_add_tools_menu_item(
 		obs_module_text("Gleem.Native.Menu"), [](void *) { show_native_dialog(); }, nullptr);
+	SceneSwitcher::instance().load();
+	register_gleem_dock();
 	obs_frontend_add_tools_menu_item(
 		obs_module_text("Gleem.Menu.Account"), [](void *) { SignInDialog::run(); }, nullptr);
 
@@ -67,10 +72,17 @@ bool obs_module_load(void)
 	return true;
 }
 
+void obs_module_post_load(void)
+{
+	SceneSwitcher::instance().register_vendor();
+}
+
 void obs_module_unload(void)
 {
 	native_scenes::stop();
+	SceneSwitcher::instance().unload();
 	GleemAccount::instance().shutdown();
+	SidekickControls::instance().shutdown();
 	remove_log_redaction();
 	curl_global_cleanup();
 	obs_log(LOG_INFO, "unloaded");

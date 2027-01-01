@@ -195,6 +195,8 @@ void SignInDialog::poll()
 		message_->setText(text("Gleem.SignIn.Waiting").arg(QString::fromStdString(state.verification_uri)));
 		if (!browser_opened_) {
 			browser_opened_ = true;
+			// The text and the code need more room than before.
+			adjustSize();
 			QDesktopServices::openUrl(QUrl(QString::fromStdString(state.verification_uri_complete)));
 		}
 		break;

@@ -20,9 +20,8 @@
 
 #include "gleem-account.hpp"
 
-#include <plugin-support.h>
-
 #include <obs-module.h>
+#include <plugin-support.h>
 
 #include <QJsonDocument>
 #include <QJsonObject>

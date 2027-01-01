@@ -105,9 +105,6 @@ if(LINUX_PORTABLE AND OS_LINUX)
     set(_data_home "$ENV{HOME}/.local/share")
   endif()
   set(_portable "${_data_home}/obs-studio/plugins/${CMAKE_PROJECT_NAME}")
-  install(
-    TARGETS ${CMAKE_PROJECT_NAME}
-    LIBRARY DESTINATION "${_portable}" COMPONENT portable EXCLUDE_FROM_ALL
-  )
+  install(TARGETS ${CMAKE_PROJECT_NAME} LIBRARY DESTINATION "${_portable}" COMPONENT portable EXCLUDE_FROM_ALL)
   install(DIRECTORY data/ DESTINATION "${_portable}/data" COMPONENT portable EXCLUDE_FROM_ALL)
 endif()

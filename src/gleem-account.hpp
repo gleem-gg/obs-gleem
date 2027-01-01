@@ -164,6 +164,9 @@ public:
 	// like the controls, with the obs:control scope.
 	bool setup() const;
 	bool set_setup(bool on);
+	// Whether the editor may also see what the sources show. Only with setup().
+	bool pictures() const;
+	void set_pictures(bool on);
 	// Approved, but gleem.gg did not grant it.
 	bool setup_refused() const;
 	// A request below /api/v1/obs. Blocks, until `cancel`.
@@ -232,6 +235,7 @@ private:
 	bool setup_ = false;
 	bool want_setup_ = false;
 	bool setup_refused_ = false;
+	bool pictures_ = false;
 	std::mutex save_mutex_;
 
 	// Serialises refreshes: the refresh token rotates on every use.

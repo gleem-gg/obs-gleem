@@ -29,6 +29,7 @@
 #include <obs-module.h>
 #include <plugin-support.h>
 
+#include <QCheckBox>
 #include <QDialog>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -60,6 +61,9 @@ public:
 		scenes->setText(text("Gleem.Settings.Scenes"));
 		scenes_button_->setText(text("Gleem.Settings.Open"));
 		setup_ = section(root, "Gleem.Setup.Title", setup_button_);
+		pictures_ = new QCheckBox(text("Gleem.Setup.Pictures"), setup_->parentWidget());
+		pictures_->setToolTip(text("Gleem.Setup.PicturesHint"));
+		setup_->parentWidget()->layout()->addWidget(pictures_);
 		switching_ = section(root, "Gleem.Switching.Title", switching_button_);
 		switching_button_->setText(text("Gleem.Switching.Settings"));
 		root->addStretch();
@@ -86,6 +90,10 @@ public:
 			}
 			refresh();
 		});
+		connect(pictures_, &QCheckBox::clicked, this, [](bool on) {
+			GleemAccount::instance().set_pictures(on);
+			RemoteSetup::instance().wake();
+		});
 		connect(switching_button_, &QPushButton::clicked, this, [] { SwitchingDialog::run(); });
 		connect(close, &QPushButton::clicked, this, &QDialog::reject);
 
@@ -104,7 +112,9 @@ private:
 		label->setWordWrap(true);
 		label->setTextFormat(Qt::PlainText);
 		button = new QPushButton(box);
-		auto *row = new QHBoxLayout(box);
+		auto *row = new QHBoxLayout();
+		auto *column = new QVBoxLayout(box);
+		column->addLayout(row);
 		row->addWidget(label, 1);
 		row->addWidget(button);
 		root->addWidget(box);
@@ -130,6 +140,8 @@ private:
 		setup_button_->setVisible(mode != AuthMode::Environment);
 		setup_button_->setText(text(account.setup() ? "Gleem.Setup.TurnOff" : "Gleem.Setup.TurnOn"));
 		setup_->setText(text(setup_status()));
+		pictures_->setVisible(account.setup());
+		pictures_->setChecked(account.pictures());
 		switching_->setText(text(SceneSwitcher::instance().status().settings.enabled
 						 ? "Gleem.Settings.SwitchingOn"
 						 : "Gleem.Switching.Status.Off"));
@@ -142,6 +154,8 @@ private:
 			return "Gleem.Setup.Rental";
 		if (account.setup_refused())
 			return "Gleem.Setup.Refused";
+		if (RemoteSetup::instance().sending_pictures())
+			return "Gleem.Setup.SendingPictures";
 		if (RemoteSetup::instance().editor_open())
 			return "Gleem.Setup.EditorOpen";
 		switch (RemoteSetup::instance().state()) {
@@ -160,6 +174,7 @@ private:
 	QLabel *account_;
 	QLabel *setup_;
 	QPushButton *setup_button_;
+	QCheckBox *pictures_;
 	QLabel *switching_;
 	QPushButton *account_button_;
 	QPushButton *scenes_button_;

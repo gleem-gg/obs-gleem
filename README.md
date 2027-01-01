@@ -59,6 +59,7 @@ Open **Tools → Gleem Settings** and click **Turn on** under **Set up OBS from 
 - The plugin asks gleem.gg for what to do; nothing connects to your computer. It knows four commands: add an overlay as a scene, list devices, choose a slot's source, and make one. Nothing else in OBS can be changed this way.
 - The names of your scenes, sources, windows and devices are only sent while you have the editor open for this OBS. The dock says when it is: the scenes icon turns green, and under the preview it says so next to it.
 - While you stream or record, the editor asks before it changes what a slot shows.
+- Tick **Show pictures in the editor** to see there what your sources show. It is off until you do. About once a second, small pictures of the sources in the scene's slots, or of the finished Gleem scene, go to gleem.gg, only while you ask for them in the editor, and are not kept. While you stream or record it is every two seconds, to spare the upload. A camera whose scene is not shown turns on for that.
 - On Linux, most systems ask for the screen or window on the computer itself.
 
 ### Overlays as one source
@@ -194,6 +195,7 @@ flatpak run --command=sh com.obsproject.Studio -c 'export XDG_CONFIG_HOME=/tmp/o
 | `src/gleem-dock.cpp`, `src/switching-dialog.cpp` | The dock and the scene switching settings. |
 | `src/river-view.cpp`, `src/dock-buttons.cpp` | What the dock draws itself: the stream's way to the scene, and its buttons. |
 | `src/remote-setup.cpp`, `src/capture-devices.cpp` | Setting up OBS from gleem.gg: polls `POST /api/v1/obs/sync` every 10 seconds, every second while the editor is open, and runs the commands in its answer. Devices come from the lists in OBS's own source properties. |
+| `src/source-pictures.cpp` | The small pictures for the editor: draws a source small, copies it from the graphics card a moment later so OBS does not wait, and makes a JPEG. |
 | `src/scene-menu.cpp`, `src/settings-dialog.cpp` | **Add Gleem Scene…** in OBS's scene list, and the settings window. |
 | `src/log-redact.cpp` | Wraps OBS's log handler and redacts play tickets and overlay addresses. FFmpeg's own messages that bypass OBS's log, written straight to stderr, are not covered. |
 

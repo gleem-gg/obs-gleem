@@ -18,11 +18,15 @@
 
 #pragma once
 
+#include "source-pictures.hpp"
+
 #include <QJsonObject>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -52,11 +56,24 @@ public:
 	void wake();
 	// Turn it off, and take this OBS out of the list on gleem.gg.
 	void turn_off();
+	// Pictures go to the editor right now.
+	bool sending_pictures() const;
 
 private:
 	RemoteSetup() = default;
 
+	// What the editor wants to see: the sources of a Gleem scene's slots, or
+	// the scene itself.
+	struct Wish {
+		std::string scene;
+		bool whole = false;
+
+		bool operator==(const Wish &other) const { return scene == other.scene && whole == other.whole; }
+	};
+
 	void run();
+	void run_pictures();
+	void send_pictures(const Wish &wish, SourcePictures &pictures);
 	void forget();
 	// Talk to gleem.gg once. Returns how many seconds to wait.
 	int sync();
@@ -78,4 +95,18 @@ private:
 	// its answer, and it must not run twice.
 	std::vector<std::pair<std::string, std::string>> answered_;
 	std::thread thread_;
+
+	// Apart from the rest, so a slow upload holds up no command.
+	std::optional<Wish> wish_;
+	std::condition_variable wished_;
+	bool sending_ = false;
+	// Lower while the pictures of a round are large.
+	int quality_ = 70;
+	// What was sent last and when, to skip what did not change.
+	struct Sent {
+		size_t hash = 0;
+		std::chrono::steady_clock::time_point at;
+	};
+	std::map<std::string, Sent> sent_;
+	std::thread pictures_thread_;
 };

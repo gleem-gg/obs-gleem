@@ -45,6 +45,16 @@ namespace {
 constexpr int default_wait = 10;
 constexpr int longest_wait = 60;
 constexpr size_t answers_kept = 50;
+constexpr size_t most_pictures = 12;
+constexpr uint32_t slot_side = 640;
+constexpr uint32_t scene_side = 1280;
+// The stream needs the upload more.
+constexpr auto picture_pause = std::chrono::milliseconds(1000);
+constexpr auto picture_pause_live = std::chrono::milliseconds(2000);
+// gleem.gg forgets a picture after ten seconds.
+constexpr auto picture_resend = std::chrono::seconds(5);
+constexpr size_t round_bytes = 250 * 1000;
+constexpr size_t picture_bytes = 400 * 1000;
 
 QString from(const std::string &text)
 {
@@ -280,6 +290,7 @@ RemoteSetup &RemoteSetup::instance()
 void RemoteSetup::start()
 {
 	thread_ = std::thread(&RemoteSetup::run, this);
+	pictures_thread_ = std::thread(&RemoteSetup::run_pictures, this);
 }
 
 void RemoteSetup::stop()
@@ -289,8 +300,11 @@ void RemoteSetup::stop()
 		stopping_ = true;
 	}
 	wake_.notify_all();
+	wished_.notify_all();
 	if (thread_.joinable())
 		thread_.join();
+	if (pictures_thread_.joinable())
+		pictures_thread_.join();
 }
 
 RemoteSetup::State RemoteSetup::state() const
@@ -303,6 +317,12 @@ bool RemoteSetup::editor_open() const
 {
 	std::lock_guard lock(mutex_);
 	return want_state_ && state_ == State::Connected && GleemAccount::instance().setup();
+}
+
+bool RemoteSetup::sending_pictures() const
+{
+	std::lock_guard lock(mutex_);
+	return sending_;
 }
 
 void RemoteSetup::wake()
@@ -378,6 +398,7 @@ void RemoteSetup::run()
 			std::lock_guard lock(mutex_);
 			state_ = State::Off;
 			want_state_ = false;
+			wish_.reset();
 			failures_ = 0;
 		}
 		NativeFeed::set_being_edited(editor_open());
@@ -414,6 +435,7 @@ int RemoteSetup::sync()
 		return default_wait;
 	QJsonObject body = *now;
 	body.insert("install", from(install_));
+	body.insert("pictures", GleemAccount::instance().pictures());
 	const QString name = QSysInfo::machineHostName().left(60);
 	body.insert("name", name.isEmpty() ? QStringLiteral("OBS") : name);
 	body.insert("platform", platform());
@@ -433,6 +455,7 @@ int RemoteSetup::sync()
 				response.status, response.error.c_str());
 		state_ = State::Failed;
 		want_state_ = false;
+		wish_.reset();
 		return std::min(default_wait * failures_, longest_wait);
 	}
 
@@ -443,7 +466,13 @@ int RemoteSetup::sync()
 		state_ = State::Connected;
 		tell = data.value(QLatin1String("want_state")).toBool() && !want_state_;
 		want_state_ = data.value(QLatin1String("want_state")).toBool();
+		const QJsonObject wish = data.value(QLatin1String("pictures")).toObject();
+		if (wish.isEmpty())
+			wish_.reset();
+		else
+			wish_ = Wish{text(wish, "scene_id"), text(wish, "show") == "scene"};
 	}
+	wished_.notify_all();
 	if (tell)
 		obs_log(LOG_INFO, "The Overlay Editor on gleem.gg is connected to this OBS");
 	const QJsonArray commands = data.value(QLatin1String("commands")).toArray();
@@ -493,4 +522,117 @@ bool RemoteSetup::answer(const QJsonObject &command)
 	}
 	GleemAccount::instance().setup_request("POST", "/commands/" + id + "/result", body, &stopping_);
 	return is_new;
+}
+
+void RemoteSetup::run_pictures()
+{
+	SourcePictures pictures;
+	while (!stopping_) {
+		std::optional<Wish> wish;
+		{
+			std::unique_lock lock(mutex_);
+			if (!wish_) {
+				sending_ = false;
+				sent_.clear();
+				lock.unlock();
+				pictures.release();
+				lock.lock();
+				wished_.wait(lock, [this] { return stopping_ || wish_; });
+			}
+			wish = wish_;
+		}
+		// The switch counts at once, not only with the next answer.
+		if (stopping_ || !wish)
+			continue;
+		if (!GleemAccount::instance().pictures()) {
+			std::lock_guard lock(mutex_);
+			wish_.reset();
+			continue;
+		}
+		const auto started = std::chrono::steady_clock::now();
+		send_pictures(*wish, pictures);
+		std::unique_lock lock(mutex_);
+		wished_.wait_until(lock, started + (is_live() ? picture_pause_live : picture_pause),
+				   [&] { return stopping_ || !(wish_ == wish); });
+	}
+	pictures.release();
+}
+
+void RemoteSetup::send_pictures(const Wish &wish, SourcePictures &pictures)
+{
+	// Only of Gleem's own scenes, and there only what their slots show.
+	const std::optional<QJsonObject> found = on_ui([wish] {
+		QJsonArray ids;
+		if (!native_scenes::ready())
+			return QJsonObject{{"ids", ids}};
+		for (const native_scenes::SceneRow &row : native_scenes::list()) {
+			if (row.uuid != wish.scene)
+				continue;
+			if (wish.whole)
+				ids.append(from(row.uuid));
+			for (const native_scenes::SlotRow &slot : row.slots)
+				if (!wish.whole && !slot.choice.empty() && !ids.contains(from(slot.choice)) &&
+				    ids.size() < static_cast<qsizetype>(most_pictures))
+					ids.append(from(slot.choice));
+		}
+		return QJsonObject{{"ids", ids}};
+	});
+	if (!found)
+		return;
+	std::vector<std::string> ids;
+	const QJsonArray list = found->value(QLatin1String("ids")).toArray();
+	for (const QJsonValue id : list)
+		ids.push_back(id.toString().toStdString());
+
+	const auto now = std::chrono::steady_clock::now();
+	QJsonArray sending;
+	size_t bytes = 0;
+	const std::vector<SourcePicture> taken =
+		pictures.take(ids, wish.whole ? scene_side : slot_side, quality_, stopping_);
+	for (const SourcePicture &picture : taken) {
+		bytes += picture.jpeg.size();
+		const size_t hash = std::hash<std::string>()(picture.jpeg);
+		Sent &sent = sent_[picture.id];
+		if (picture.jpeg.size() > picture_bytes || (sent.hash == hash && now - sent.at < picture_resend))
+			continue;
+		sent = {hash, now};
+		sending.append(
+			QJsonObject{{"id", from(picture.id)},
+				    {"width", picture.width},
+				    {"height", picture.height},
+				    {"jpeg", QString::fromLatin1(QByteArray::fromStdString(picture.jpeg).toBase64())}});
+	}
+	if (bytes > round_bytes)
+		quality_ = std::max(30, quality_ - 10);
+	else if (bytes < round_bytes / 2)
+		quality_ = std::min(70, quality_ + 5);
+	if (sending.isEmpty() || stopping_ || !GleemAccount::instance().pictures())
+		return;
+
+	{
+		std::lock_guard lock(mutex_);
+		if (!sending_)
+			obs_log(LOG_INFO, "The Overlay Editor on gleem.gg sees pictures of a Gleem scene");
+		sending_ = true;
+	}
+	const QJsonObject body{{"install", from(install_)},
+			       {"scene_id", from(wish.scene)},
+			       {"show", wish.whole ? "scene" : "slots"},
+			       {"pictures", sending}};
+	const HttpResponse response =
+		GleemAccount::instance().setup_request("POST", "/pictures", json(body).toStdString(), &stopping_);
+	const QJsonValue wanted = QJsonDocument::fromJson(QByteArray::fromStdString(response.body))
+					  .object()
+					  .value(QLatin1String("data"))
+					  .toObject()
+					  .value(QLatin1String("wanted"));
+	if (response.status == 200 && wanted.toBool())
+		return;
+	// Until gleem.gg asks again.
+	std::lock_guard lock(mutex_);
+	if (response.status != 200 && !stopping_)
+		obs_log(LOG_WARNING, "Could not send pictures to gleem.gg: HTTP %ld %s", response.status,
+			response.error.c_str());
+	if (wish_ == wish)
+		wish_.reset();
 }

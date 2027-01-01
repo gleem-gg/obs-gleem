@@ -96,6 +96,8 @@ target_sources(
     src/native-dialog.hpp
     src/remote-setup.cpp
     src/remote-setup.hpp
+    src/source-pictures.cpp
+    src/source-pictures.hpp
     src/capture-devices.cpp
     src/capture-devices.hpp
     src/scene-menu.cpp

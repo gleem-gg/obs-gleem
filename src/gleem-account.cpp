@@ -239,6 +239,7 @@ void GleemAccount::load_tokens()
 	scopes_ = obs_data_get_string(data, "scope");
 	controls_ = obs_data_get_bool(data, "controls");
 	setup_ = obs_data_get_bool(data, "setup");
+	pictures_ = obs_data_get_bool(data, "pictures");
 }
 
 void GleemAccount::save_tokens()
@@ -255,6 +256,7 @@ void GleemAccount::save_tokens()
 		obs_data_set_string(data, "scope", scopes_.c_str());
 		obs_data_set_bool(data, "controls", controls_);
 		obs_data_set_bool(data, "setup", setup_);
+		obs_data_set_bool(data, "pictures", pictures_);
 	}
 
 	char *dir = obs_module_config_path("");
@@ -288,6 +290,7 @@ void GleemAccount::clear_tokens()
 		setup_ = false;
 		want_setup_ = false;
 		setup_refused_ = false;
+		pictures_ = false;
 		devices_.clear();
 		devices_loaded_ = false;
 		last_poll_.reset();
@@ -1031,6 +1034,21 @@ bool GleemAccount::set_setup(bool on)
 	}
 	save_tokens();
 	return true;
+}
+
+bool GleemAccount::pictures() const
+{
+	std::lock_guard lock(mutex_);
+	return env_token_.empty() && setup_ && pictures_ && has_scope(scopes_, setup_scope);
+}
+
+void GleemAccount::set_pictures(bool on)
+{
+	{
+		std::lock_guard lock(mutex_);
+		pictures_ = on;
+	}
+	save_tokens();
 }
 
 HttpResponse GleemAccount::setup_request(const std::string &method, const std::string &path, const std::string &body,

@@ -57,6 +57,10 @@ target_sources(
     src/plugin-main.cpp
     src/gleem-dock.cpp
     src/gleem-dock.hpp
+    src/dock-buttons.cpp
+    src/dock-buttons.hpp
+    src/river-view.cpp
+    src/river-view.hpp
     src/irl-device.cpp
     src/irl-device.hpp
     src/obs-websocket-api.h

@@ -63,6 +63,8 @@ struct SwitchStatus {
 	// Came from IRL Control and nobody confirmed them yet.
 	bool imported = false;
 	StreamHealth health = StreamHealth::Unknown;
+	// The IRL Sidekick it goes by; empty until there is an answer.
+	std::string device_uuid;
 	std::string device_name;
 	double rtt_ms = 0;
 	// gleem.gg calls the stream healthy, but the round trip is above the limit.
@@ -72,6 +74,9 @@ struct SwitchStatus {
 	// How long the stream has been unhealthy, and whether that already
 	// led to the offline scene.
 	int unhealthy_s = 0;
+	// The same up to this moment, not just to the latest answer. For showing
+	// only: an answer decides.
+	double unhealthy_now_s = 0;
 	bool marked_offline = false;
 	// The scene it wanted to switch to but that does not exist.
 	std::string missing_scene;

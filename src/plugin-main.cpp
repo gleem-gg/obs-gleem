@@ -61,6 +61,8 @@ bool obs_module_load(void)
 	register_overlay_source();
 	register_slot_source();
 	register_layers_source();
+	register_mosaic_source();
+	register_live_output();
 	native_scenes::start();
 	start_scene_menu();
 	RemoteSetup::instance().start();
@@ -81,6 +83,7 @@ void obs_module_post_load(void)
 void obs_module_unload(void)
 {
 	RemoteSetup::instance().stop();
+	LiveVideo::shut_down();
 	stop_scene_menu();
 	native_scenes::stop();
 	SceneSwitcher::instance().unload();

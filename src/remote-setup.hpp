@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "live-video.hpp"
 #include "source-pictures.hpp"
 
 #include <QJsonObject>
@@ -27,6 +28,7 @@
 #include <condition_variable>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -77,6 +79,12 @@ private:
 	void forget();
 	// Talk to gleem.gg once. Returns how many seconds to wait.
 	int sync();
+	// What a scene's live video shows, and where in the picture.
+	std::vector<MosaicCell> video_cells(const Wish &wish);
+	QJsonObject start_video(const QJsonObject &payload);
+	QJsonObject answer_video(const QJsonObject &payload);
+	void look_after_video();
+
 	// Whether it was a new one.
 	bool answer(const QJsonObject &command);
 	// Run something on OBS's UI thread and wait for it, unless OBS quits.
@@ -95,6 +103,13 @@ private:
 	// its answer, and it must not run twice.
 	std::vector<std::pair<std::string, std::string>> answered_;
 	std::thread thread_;
+
+	// Only on thread_.
+	std::unique_ptr<LiveVideo> video_;
+	std::string video_session_;
+	Wish video_wish_;
+	std::chrono::steady_clock::time_point editor_seen_;
+	std::atomic<bool> video_running_{false};
 
 	// Apart from the rest, so a slow upload holds up no command.
 	std::optional<Wish> wish_;

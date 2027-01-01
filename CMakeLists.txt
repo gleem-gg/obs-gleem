@@ -26,10 +26,18 @@ find_package(libobs REQUIRED)
 find_package(obs-frontend-api REQUIRED)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 find_package(CURL REQUIRED)
+include(webrtc)
 
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
-  PRIVATE OBS::libobs OBS::obs-frontend-api Qt6::Core Qt6::Gui Qt6::Widgets CURL::libcurl
+  PRIVATE
+    OBS::libobs
+    OBS::obs-frontend-api
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    CURL::libcurl
+    LibDataChannel::LibDataChannelStatic
 )
 
 target_compile_options(
@@ -98,6 +106,10 @@ target_sources(
     src/remote-setup.hpp
     src/source-pictures.cpp
     src/source-pictures.hpp
+    src/mosaic-source.cpp
+    src/mosaic-source.hpp
+    src/live-video.cpp
+    src/live-video.hpp
     src/capture-devices.cpp
     src/capture-devices.hpp
     src/scene-menu.cpp

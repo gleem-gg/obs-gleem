@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <memory>
 
 namespace {
@@ -46,6 +47,8 @@ constexpr int default_wait = 10;
 constexpr int longest_wait = 60;
 constexpr size_t answers_kept = 50;
 constexpr size_t most_pictures = 12;
+// The editor asks every other second; longer without it, and nobody looks.
+constexpr auto video_alone = std::chrono::seconds(20);
 constexpr uint32_t slot_side = 640;
 constexpr uint32_t scene_side = 1280;
 // The stream needs the upload more.
@@ -322,7 +325,7 @@ bool RemoteSetup::editor_open() const
 bool RemoteSetup::sending_pictures() const
 {
 	std::lock_guard lock(mutex_);
-	return sending_;
+	return sending_ || video_running_;
 }
 
 void RemoteSetup::wake()
@@ -401,10 +404,129 @@ void RemoteSetup::run()
 			wish_.reset();
 			failures_ = 0;
 		}
+		look_after_video();
 		NativeFeed::set_being_edited(editor_open());
 		std::unique_lock lock(mutex_);
 		wake_.wait_for(lock, std::chrono::seconds(wait), [this] { return stopping_ || wake_now_; });
 	}
+	video_.reset();
+}
+
+std::vector<MosaicCell> RemoteSetup::video_cells(const Wish &wish)
+{
+	// How large each source is of use: as it is drawn in its slot, and never
+	// larger than it is.
+	const std::optional<QJsonObject> found = on_ui([wish] {
+		QJsonArray list;
+		if (!native_scenes::ready())
+			return QJsonObject{{"list", list}};
+		const auto add = [&list](const std::string &id, double width, double height) {
+			for (QJsonValueRef known : list) {
+				QJsonObject one = known.toObject();
+				if (one.value(QLatin1String("id")).toString() != from(id))
+					continue;
+				if (width > one.value(QLatin1String("width")).toDouble()) {
+					one.insert("width", width);
+					one.insert("height", height);
+					known = one;
+				}
+				return;
+			}
+			if (list.size() < static_cast<qsizetype>(most_pictures))
+				list.append(QJsonObject{{"id", from(id)}, {"width", width}, {"height", height}});
+		};
+		for (const native_scenes::SceneRow &row : native_scenes::list()) {
+			if (row.uuid != wish.scene)
+				continue;
+			if (wish.whole) {
+				OBSSourceAutoRelease scene = obs_get_source_by_uuid(row.uuid.c_str());
+				add(row.uuid, obs_source_get_width(scene), obs_source_get_height(scene));
+				continue;
+			}
+			for (const native_scenes::SlotRow &slot : row.slots) {
+				OBSSourceAutoRelease source =
+					slot.choice.empty() ? nullptr : obs_get_source_by_uuid(slot.choice.c_str());
+				OBSSourceAutoRelease place = obs_get_source_by_uuid(slot.uuid.c_str());
+				const double width = source ? obs_source_get_width(source) : 0;
+				const double height = source ? obs_source_get_height(source) : 0;
+				if (width < 1 || height < 1 || !place)
+					continue;
+				OBSDataAutoRelease look = obs_source_get_settings(place);
+				const double across = static_cast<double>(obs_data_get_int(look, "width")) / width;
+				const double down = static_cast<double>(obs_data_get_int(look, "height")) / height;
+				const bool contain = strcmp(obs_data_get_string(look, "fit"), "contain") == 0;
+				const double scale =
+					std::min(1.0, contain ? std::min(across, down) : std::max(across, down));
+				add(slot.choice, width * scale, height * scale);
+			}
+		}
+		return QJsonObject{{"list", list}};
+	});
+	std::vector<MosaicWish> wishes;
+	const QJsonArray list = found ? found->value(QLatin1String("list")).toArray() : QJsonArray();
+	for (const QJsonValue one : list)
+		wishes.push_back({text(one.toObject(), "id"), one.toObject().value(QLatin1String("width")).toDouble(),
+				  one.toObject().value(QLatin1String("height")).toDouble()});
+	return arrange_mosaic(wishes, LiveVideo::width, LiveVideo::height);
+}
+
+QJsonObject RemoteSetup::start_video(const QJsonObject &payload)
+{
+	if (!GleemAccount::instance().pictures())
+		return error("switched_off", "Pictures are turned off in OBS");
+	const Wish wish{text(payload, "scene_id"), text(payload, "show") == "scene"};
+	// The latest one counts; there is one viewer.
+	video_.reset();
+	const std::vector<MosaicCell> cells = video_cells(wish);
+
+	std::vector<IceServer> servers;
+	const QJsonArray given = payload.value(QLatin1String("ice_servers")).toArray();
+	for (const QJsonValue value : given) {
+		const QJsonObject one = value.toObject();
+		IceServer server;
+		const QJsonArray urls = one.value(QLatin1String("urls")).toArray();
+		for (const QJsonValue url : urls)
+			server.urls.push_back(url.toString().toStdString());
+		server.username = text(one, "username");
+		server.credential = text(one, "credential");
+		servers.push_back(std::move(server));
+	}
+	std::string sdp;
+	std::string problem;
+	std::unique_ptr<LiveVideo> video = LiveVideo::offer(servers, stopping_, sdp, problem);
+	if (!video)
+		return error("failed", problem.c_str());
+	video->show(cells);
+	video_ = std::move(video);
+	video_wish_ = wish;
+	video_session_ = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+	return done({{"session", from(video_session_)}, {"offer", from(sdp)}});
+}
+
+QJsonObject RemoteSetup::answer_video(const QJsonObject &payload)
+{
+	if (!video_ || text(payload, "session") != video_session_)
+		return error("not_found", "This live video is over");
+	if (!video_->answer(text(payload, "answer"))) {
+		video_.reset();
+		return error("failed", "The browser's answer was not understood");
+	}
+	return done();
+}
+
+void RemoteSetup::look_after_video()
+{
+	const auto now = std::chrono::steady_clock::now();
+	if (editor_open())
+		editor_seen_ = now;
+	if (video_ && GleemAccount::instance().pictures() && now - editor_seen_ < video_alone && !stopping_) {
+		video_->show(video_cells(video_wish_));
+		if (!video_->tick())
+			video_.reset();
+	} else {
+		video_.reset();
+	}
+	video_running_ = video_ != nullptr;
 }
 
 void RemoteSetup::forget()
@@ -502,6 +624,7 @@ bool RemoteSetup::answer(const QJsonObject &command)
 	const bool is_new = body.empty();
 	if (is_new) {
 		const std::string kind = text(command, "kind");
+		const bool video = kind == "start_video" || kind == "answer_video";
 		const QJsonObject payload = command.value(QLatin1String("payload")).toObject();
 		// Only asked for when something shows them, and nothing may right now.
 		if (text(payload, "kind") == "irl" ||
@@ -509,7 +632,10 @@ bool RemoteSetup::answer(const QJsonObject &command)
 			std::string problem;
 			GleemAccount::instance().refresh_devices(problem);
 		}
-		std::optional<QJsonObject> result = on_ui([kind, payload] { return run_command(kind, payload); });
+		// These wait for the network, which the UI must not.
+		std::optional<QJsonObject> result =
+			video ? std::optional(kind == "start_video" ? start_video(payload) : answer_video(payload))
+			      : on_ui([kind, payload] { return run_command(kind, payload); });
 		if (!result)
 			return false;
 		const bool ok = result->value(QLatin1String("ok")).toBool();

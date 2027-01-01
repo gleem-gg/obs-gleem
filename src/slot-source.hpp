@@ -59,3 +59,9 @@ void release_slot_choices();
 // Make a new source of the kind the slot is for and put it in. Returns a
 // reference, or null when that is not possible.
 obs_source_t *create_slot_choice(obs_source_t *slot);
+
+// The same for a given kind of source and its first settings.
+obs_source_t *create_slot_choice(obs_source_t *slot, const std::string &kind, obs_data_t *first_settings);
+
+// Whether a slot can show a source: it has a picture and is not Gleem's own.
+bool slot_can_show(obs_source_t *source);

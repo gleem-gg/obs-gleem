@@ -389,9 +389,7 @@ std::vector<std::pair<std::string, std::string>> slot_choices(obs_source_t *slot
 	obs_enum_sources(
 		[](void *param, obs_source_t *source) {
 			auto *s = static_cast<Search *>(param);
-			const char *id = obs_source_get_unversioned_id(source);
-			const bool ours = id && (strcmp(id, slot_source_id) == 0 || strcmp(id, "gleem_layers") == 0);
-			if (source != s->slot && !ours && (obs_source_get_output_flags(source) & OBS_SOURCE_VIDEO))
+			if (source != s->slot && slot_can_show(source))
 				s->found.emplace_back(obs_source_get_uuid(source), obs_source_get_name(source));
 			return true;
 		},
@@ -491,10 +489,16 @@ void set_slot_choice(obs_source_t *slot, const std::string &uuid)
 obs_source_t *create_slot_choice(obs_source_t *slot)
 {
 	OBSDataAutoRelease settings = obs_source_get_settings(slot);
-	const std::string kind = slot_source_kind(obs_data_get_string(settings, "slot"));
-	if (kind.empty())
+	return create_slot_choice(slot, slot_source_kind(obs_data_get_string(settings, "slot")), nullptr);
+}
+
+obs_source_t *create_slot_choice(obs_source_t *slot, const std::string &kind, obs_data_t *first_settings)
+{
+	const char *id = obs_get_latest_input_type_id(kind.c_str());
+	if (!id)
 		return nullptr;
 
+	OBSDataAutoRelease settings = obs_source_get_settings(slot);
 	std::string base = obs_data_get_string(settings, "slot_name");
 	if (base.empty())
 		base = source_kind_name(kind.c_str());
@@ -505,11 +509,17 @@ obs_source_t *create_slot_choice(obs_source_t *slot)
 			break;
 		name = base + " " + std::to_string(i);
 	}
-	obs_source_t *created =
-		obs_source_create(obs_get_latest_input_type_id(kind.c_str()), name.c_str(), nullptr, nullptr);
+	obs_source_t *created = obs_source_create(id, name.c_str(), first_settings, nullptr);
 	if (created)
 		set_slot_choice(slot, obs_source_get_uuid(created));
 	return created;
+}
+
+bool slot_can_show(obs_source_t *source)
+{
+	const char *id = obs_source_get_unversioned_id(source);
+	const bool ours = id && (strcmp(id, slot_source_id) == 0 || strcmp(id, "gleem_layers") == 0);
+	return !ours && (obs_source_get_output_flags(source) & OBS_SOURCE_VIDEO);
 }
 
 void register_slot_source()

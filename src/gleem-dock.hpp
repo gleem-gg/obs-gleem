@@ -129,7 +129,8 @@ private:
 	std::map<std::string, DeviceButton *> buttons_;
 	std::vector<std::string> order_;
 	int columns_ = 0;
-	QLabel *account_;
+	StatusLine *account_;
+	IconButton *scenes_;
 	IconButton *account_button_;
 
 	QWidget *head_;

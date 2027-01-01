@@ -200,6 +200,14 @@ void IconButton::set_caption(const QString &caption, const QColor &color)
 	update();
 }
 
+void IconButton::set_marked(const QColor &color)
+{
+	if (mark_ == color)
+		return;
+	mark_ = color;
+	update();
+}
+
 void IconButton::set_meaning(const QString &meaning)
 {
 	setToolTip(meaning);
@@ -218,7 +226,7 @@ void IconButton::paintEvent(QPaintEvent *)
 	QPainter p(this);
 	paint_ground(p, raised_ ? ink(0.1) : QColor(Qt::transparent));
 
-	const QColor color = color_.isValid() ? color_ : ink(0.8);
+	const QColor color = mark_.isValid() ? mark_ : color_.isValid() ? color_ : ink(0.8);
 	const int text_h = caption_.isEmpty() ? 0 : fontMetrics().height() + 3;
 	p.save();
 	p.translate((width() - 16) / 2.0, (height() - 16 - text_h) / 2.0);
@@ -269,6 +277,11 @@ void IconButton::paintEvent(QPaintEvent *)
 		break;
 	}
 	p.restore();
+	if (mark_.isValid()) {
+		p.setPen(Qt::NoPen);
+		p.setBrush(mark_);
+		p.drawEllipse(QPointF(width() - 6, 6), 3, 3);
+	}
 	if (!caption_.isEmpty()) {
 		p.setPen(color);
 		p.drawText(QRect(0, (height() + 16 - text_h) / 2 + 3, width(), fontMetrics().height()), Qt::AlignCenter,

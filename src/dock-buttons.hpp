@@ -82,6 +82,8 @@ public:
 	void set_icon(Icon icon);
 	// Shown below the icon.
 	void set_caption(const QString &caption, const QColor &color = QColor());
+	// Draws it in this color, with a dot; an invalid one ends that.
+	void set_marked(const QColor &color);
 	// What it does, as a tooltip and for screen readers.
 	void set_meaning(const QString &meaning);
 	// Looks like a button before it is touched.
@@ -95,6 +97,7 @@ private:
 	Icon icon_;
 	QString caption_;
 	QColor color_;
+	QColor mark_;
 	bool raised_ = false;
 };
 

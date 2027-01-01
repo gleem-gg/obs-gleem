@@ -46,6 +46,8 @@ using Clock = std::chrono::steady_clock;
 constexpr auto check_watched = std::chrono::seconds(10);
 constexpr auto check_hidden = std::chrono::seconds(60);
 constexpr auto check_pending = std::chrono::seconds(3);
+
+std::atomic<bool> being_edited{false};
 // How long a change waits for its pictures, rather than showing pages in
 // between that OBS would only load to throw away.
 constexpr auto pending_patience = std::chrono::seconds(30);
@@ -218,6 +220,11 @@ void NativeFeed::remove_viewer()
 {
 	std::lock_guard lock(mutex_);
 	viewers_--;
+}
+
+void NativeFeed::set_being_edited(bool edited)
+{
+	being_edited = edited;
 }
 
 void NativeFeed::check_now()
@@ -581,7 +588,9 @@ void NativeFeed::run()
 		const Clock::time_point checked = Clock::now();
 		std::unique_lock lock(mutex_);
 		while (!stopping_ && !check_now_) {
-			const auto interval = pending ? check_pending : viewers_ > 0 ? check_watched : check_hidden;
+			const auto interval = pending || being_edited ? check_pending
+					      : viewers_ > 0          ? check_watched
+								      : check_hidden;
 			if (Clock::now() - checked >= interval)
 				break;
 			// Signing in makes what was refused worth another try.

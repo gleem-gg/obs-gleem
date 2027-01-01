@@ -22,6 +22,7 @@
 #include "log-redact.hpp"
 #include "native-scenes.hpp"
 #include "overlay-source.hpp"
+#include "remote-setup.hpp"
 #include "scene-menu.hpp"
 #include "scene-switcher.hpp"
 #include "settings-dialog.hpp"
@@ -62,6 +63,7 @@ bool obs_module_load(void)
 	register_layers_source();
 	native_scenes::start();
 	start_scene_menu();
+	RemoteSetup::instance().start();
 	SceneSwitcher::instance().load();
 	register_gleem_dock();
 	obs_frontend_add_tools_menu_item(
@@ -78,6 +80,7 @@ void obs_module_post_load(void)
 
 void obs_module_unload(void)
 {
+	RemoteSetup::instance().stop();
 	stop_scene_menu();
 	native_scenes::stop();
 	SceneSwitcher::instance().unload();

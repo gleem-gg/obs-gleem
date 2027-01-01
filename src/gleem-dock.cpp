@@ -21,6 +21,7 @@
 #include "dock-buttons.hpp"
 #include "gleem-account.hpp"
 #include "native-dialog.hpp"
+#include "remote-setup.hpp"
 #include "scene-switcher.hpp"
 #include "sign-in-dialog.hpp"
 #include "switching-dialog.hpp"
@@ -458,18 +459,17 @@ GleemDock::GleemDock(QWidget *parent) : QWidget(parent)
 	devices_grid_->setSpacing(2);
 	devices_scroll_->setWidget(devices_);
 	rail_layout_->addWidget(devices_scroll_, 1);
-	account_ = label(rail_, false);
-	auto *scenes = new IconButton(IconButton::Icon::Scenes, rail_);
-	scenes->set_meaning(text("Gleem.Native.Open"));
+	account_ = new StatusLine(false, rail_);
+	scenes_ = new IconButton(IconButton::Icon::Scenes, rail_);
 	account_button_ = new IconButton(IconButton::Icon::Account, rail_);
 	auto *foot = new QHBoxLayout();
 	foot->setContentsMargins(0, 0, 0, 0);
 	foot->setSpacing(2);
 	foot->addWidget(account_, 1);
-	foot->addWidget(scenes);
+	foot->addWidget(scenes_);
 	foot->addWidget(account_button_);
 	rail_layout_->addLayout(foot);
-	connect(scenes, &IconButton::clicked, this, [] { show_native_dialog(); });
+	connect(scenes_, &IconButton::clicked, this, [] { show_native_dialog(); });
 	connect(account_button_, &IconButton::clicked, this, &GleemDock::open_account_menu);
 
 	create_head();
@@ -876,8 +876,15 @@ void GleemDock::refresh()
 		const QString name = account.mode() == AuthMode::Environment ? text("Gleem.Account.Rental")
 									     : text(account.account_name());
 		account_->setVisible(wide_);
-		account_->setToolTip(name);
-		account_->setText(account_->fontMetrics().elidedText(name, Qt::ElideRight, rail_width - 82));
+		// Nobody should be surprised by what changes in OBS.
+		const bool editor = RemoteSetup::instance().editor_open();
+		const QString connected = text("Gleem.Setup.EditorOpen");
+		if (editor)
+			account_->show_text(text("Gleem.Dock.Brief.EditorOpen"), dock_colors::green, connected);
+		else
+			account_->show_text(name);
+		scenes_->set_marked(editor ? dock_colors::green : QColor());
+		scenes_->set_meaning(editor ? connected + "\n" + text("Gleem.Native.Open") : text("Gleem.Native.Open"));
 		account_button_->set_meaning(name.isEmpty() ? text("Gleem.Account.SignedIn") : name);
 
 		const SwitchStatus switching = SceneSwitcher::instance().status();

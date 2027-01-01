@@ -102,11 +102,8 @@ private:
 	bool sending_ = false;
 	// Lower while the pictures of a round are large.
 	int quality_ = 70;
-	// What was sent last and when, to skip what did not change.
-	struct Sent {
-		size_t hash = 0;
-		std::chrono::steady_clock::time_point at;
-	};
-	std::map<std::string, Sent> sent_;
+	// What was sent last and when, so nothing is sent while nothing changes.
+	std::map<std::string, size_t> sent_;
+	std::chrono::steady_clock::time_point sent_at_;
 	std::thread pictures_thread_;
 };

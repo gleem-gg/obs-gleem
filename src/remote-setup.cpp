@@ -587,27 +587,30 @@ void RemoteSetup::send_pictures(const Wish &wish, SourcePictures &pictures)
 	const auto now = std::chrono::steady_clock::now();
 	QJsonArray sending;
 	size_t bytes = 0;
+	// All of them or none: gleem.gg takes one that is missing for gone.
+	std::map<std::string, size_t> hashes;
 	const std::vector<SourcePicture> taken =
 		pictures.take(ids, wish.whole ? scene_side : slot_side, quality_, stopping_);
 	for (const SourcePicture &picture : taken) {
 		bytes += picture.jpeg.size();
-		const size_t hash = std::hash<std::string>()(picture.jpeg);
-		Sent &sent = sent_[picture.id];
-		if (picture.jpeg.size() > picture_bytes || (sent.hash == hash && now - sent.at < picture_resend))
+		if (picture.jpeg.size() > picture_bytes)
 			continue;
-		sent = {hash, now};
+		hashes[picture.id] = std::hash<std::string>()(picture.jpeg);
 		sending.append(
 			QJsonObject{{"id", from(picture.id)},
 				    {"width", picture.width},
 				    {"height", picture.height},
 				    {"jpeg", QString::fromLatin1(QByteArray::fromStdString(picture.jpeg).toBase64())}});
 	}
+	const bool news = hashes != sent_ || now - sent_at_ >= picture_resend;
 	if (bytes > round_bytes)
 		quality_ = std::max(30, quality_ - 10);
 	else if (bytes < round_bytes / 2)
 		quality_ = std::min(70, quality_ + 5);
-	if (sending.isEmpty() || stopping_ || !GleemAccount::instance().pictures())
+	if (!news || (sending.isEmpty() && sent_.empty()) || stopping_ || !GleemAccount::instance().pictures())
 		return;
+	sent_ = std::move(hashes);
+	sent_at_ = now;
 
 	{
 		std::lock_guard lock(mutex_);

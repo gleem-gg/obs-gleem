@@ -35,6 +35,9 @@ std::vector<std::pair<std::string, std::string>> slot_choices(obs_source_t *slot
 // a capture device), or empty when this OBS has none.
 std::string slot_source_kind(const std::string &slot);
 
+// What OBS calls a kind of source, or null when this OBS does not have it.
+const char *source_kind_name(const char *kind);
+
 // Put an OBS source, by uuid, into a slot; empty takes it out.
 void set_slot_choice(obs_source_t *slot, const std::string &uuid);
 

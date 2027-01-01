@@ -284,7 +284,14 @@ void NativeFeed::start_browser()
 		obs_queue_task(
 			OBS_TASK_UI,
 			[](void *) {
-				obs_source_release(obs_source_create_private("browser_source", "Gleem", nullptr));
+				// Not with a source made for this: letting go of one
+				// before the browser runs ends OBS.
+				obs_module_t *browser = obs_get_module("obs-browser");
+				void *lib = browser ? obs_get_module_lib(browser) : nullptr;
+				if (auto start =
+					    lib ? reinterpret_cast<void (*)()>(os_dlsym(lib, "obs_browser_initialize"))
+						: nullptr)
+					start();
 				started = true;
 			},
 			nullptr, false);

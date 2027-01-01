@@ -57,6 +57,7 @@ public:
 	// To be called about once a second: starts once connected. False when it
 	// is over, because the browser went away or never came.
 	bool tick();
+	bool started() const;
 
 	// Once, before the plugin is unloaded.
 	static void shut_down();

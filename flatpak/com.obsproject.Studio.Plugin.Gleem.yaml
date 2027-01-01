@@ -27,6 +27,8 @@ modules:
       - -DCMAKE_BUILD_TYPE=Release
       - -DCMAKE_INSTALL_PREFIX=/app/plugins/Gleem
       - -DCMAKE_INSTALL_LIBDIR=lib
+      # The build has no network: cmake/common/webrtc.cmake takes it from here.
+      - -DFETCHCONTENT_SOURCE_DIR_LIBDATACHANNEL=/run/build/obs-gleem/libdatachannel
     sources:
       - type: dir
         path: ..
@@ -35,3 +37,7 @@ modules:
           - build-flatpak
           - build_*
           - .flatpak-builder
+      - type: git
+        url: https://github.com/paullouisageneau/libdatachannel.git
+        commit: 4e4f4892dccb2a57fe3a490d0c9d958de4244e74 # v0.24.2
+        dest: libdatachannel

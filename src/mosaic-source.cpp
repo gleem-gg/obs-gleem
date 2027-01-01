@@ -39,40 +39,47 @@ struct Mosaic {
 		MosaicCell cell;
 		obs_source_t *source;
 	};
+	// Not held on to: a scene collection that closes must get rid of them.
+	struct Kept {
+		MosaicCell cell;
+		obs_weak_source_t *source;
+	};
 
 	obs_source_t *self = nullptr;
 	uint32_t width = 0;
 	uint32_t height = 0;
 	std::mutex mutex;
-	std::vector<Shown> shown;
+	std::vector<Kept> shown;
 
 	std::vector<Shown> take()
 	{
 		std::lock_guard lock(mutex);
 		std::vector<Shown> copy;
-		for (const Shown &one : shown)
-			if (obs_source_t *source = obs_source_get_ref(one.source))
+		for (const Kept &one : shown)
+			if (obs_source_t *source = obs_weak_source_get_source(one.source))
 				copy.push_back({one.cell, source});
 		return copy;
 	}
 
 	void set(const std::vector<MosaicCell> &cells)
 	{
-		std::vector<Shown> next;
+		std::vector<Kept> next;
 		for (const MosaicCell &cell : cells) {
 			obs_source_t *source = obs_get_source_by_uuid(cell.id.c_str());
 			if (source && obs_source_add_active_child(self, source))
-				next.push_back({cell, source});
-			else
-				obs_source_release(source);
+				next.push_back({cell, obs_source_get_weak_source(source)});
+			obs_source_release(source);
 		}
 		{
 			std::lock_guard lock(mutex);
 			shown.swap(next);
 		}
-		for (const Shown &old : next) {
-			obs_source_remove_active_child(self, old.source);
-			obs_source_release(old.source);
+		for (const Kept &old : next) {
+			if (obs_source_t *source = obs_weak_source_get_source(old.source)) {
+				obs_source_remove_active_child(self, source);
+				obs_source_release(source);
+			}
+			obs_weak_source_release(old.source);
 		}
 	}
 };
@@ -106,15 +113,16 @@ std::vector<MosaicCell> arrange_mosaic(const std::vector<MosaicWish> &wishes, in
 	std::stable_sort(sorted.begin(), sorted.end(),
 			 [](const MosaicWish &a, const MosaicWish &b) { return a.height > b.height; });
 
-	for (double scale = 1.0; scale > 0.02; scale *= 0.96) {
+	for (double scale = 2.0; scale > 0.02; scale *= 0.96) {
 		std::vector<MosaicCell> cells;
 		int x = 0;
 		int y = 0;
 		int row = 0;
 		bool fits = true;
 		for (const MosaicWish &wish : sorted) {
-			const int w = even(wish.width * scale);
-			const int h = even(wish.height * scale);
+			const double own = std::min(scale, std::max(1.0, wish.room));
+			const int w = even(wish.width * own);
+			const int h = even(wish.height * own);
 			if (x > 0 && x + w > width) {
 				y += row + gap;
 				x = 0;

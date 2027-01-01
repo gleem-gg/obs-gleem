@@ -252,6 +252,11 @@ bool LiveVideo::tick()
 	return in.output || start_encoding();
 }
 
+bool LiveVideo::started() const
+{
+	return inner_->output != nullptr;
+}
+
 bool LiveVideo::start_encoding()
 {
 	Inner &in = *inner_;

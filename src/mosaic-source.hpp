@@ -41,15 +41,18 @@ struct MosaicCell {
 	}
 };
 
-// A source that is wanted in the picture, and how large it is of use at most.
+// A source that is wanted in the picture: how large it is drawn in the end,
+// and how much larger it could be before there is no more to see.
 struct MosaicWish {
 	std::string id;
 	double width = 0;
 	double height = 0;
+	double room = 1;
 };
 
 // Several sources side by side in one picture, so they take one encoder. Each
-// keeps its shape, and all get smaller together until they fit.
+// keeps its shape, and all are as large as fits, up to twice what is needed for
+// fine displays and zooming in.
 std::vector<MosaicCell> arrange_mosaic(const std::vector<MosaicWish> &wishes, int width, int height);
 
 void register_mosaic_source();

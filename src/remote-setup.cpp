@@ -406,8 +406,15 @@ void RemoteSetup::run()
 		}
 		look_after_video();
 		NativeFeed::set_being_edited(editor_open());
+		// Video starts as soon as the browser is there, not with the next round.
+		const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(wait);
+		while (video_ && !video_->started() && !stopping_ && std::chrono::steady_clock::now() < until) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+			if (!video_->tick())
+				video_.reset();
+		}
 		std::unique_lock lock(mutex_);
-		wake_.wait_for(lock, std::chrono::seconds(wait), [this] { return stopping_ || wake_now_; });
+		wake_.wait_until(lock, until, [this] { return stopping_ || wake_now_; });
 	}
 	video_.reset();
 }
@@ -420,7 +427,7 @@ std::vector<MosaicCell> RemoteSetup::video_cells(const Wish &wish)
 		QJsonArray list;
 		if (!native_scenes::ready())
 			return QJsonObject{{"list", list}};
-		const auto add = [&list](const std::string &id, double width, double height) {
+		const auto add = [&list](const std::string &id, double width, double height, double room) {
 			for (QJsonValueRef known : list) {
 				QJsonObject one = known.toObject();
 				if (one.value(QLatin1String("id")).toString() != from(id))
@@ -428,19 +435,23 @@ std::vector<MosaicCell> RemoteSetup::video_cells(const Wish &wish)
 				if (width > one.value(QLatin1String("width")).toDouble()) {
 					one.insert("width", width);
 					one.insert("height", height);
+					one.insert("room", room);
 					known = one;
 				}
 				return;
 			}
 			if (list.size() < static_cast<qsizetype>(most_pictures))
-				list.append(QJsonObject{{"id", from(id)}, {"width", width}, {"height", height}});
+				list.append(QJsonObject{{"id", from(id)},
+							{"width", width},
+							{"height", height},
+							{"room", room}});
 		};
 		for (const native_scenes::SceneRow &row : native_scenes::list()) {
 			if (row.uuid != wish.scene)
 				continue;
 			if (wish.whole) {
 				OBSSourceAutoRelease scene = obs_get_source_by_uuid(row.uuid.c_str());
-				add(row.uuid, obs_source_get_width(scene), obs_source_get_height(scene));
+				add(row.uuid, obs_source_get_width(scene), obs_source_get_height(scene), 1.0);
 				continue;
 			}
 			for (const native_scenes::SlotRow &slot : row.slots) {
@@ -457,7 +468,7 @@ std::vector<MosaicCell> RemoteSetup::video_cells(const Wish &wish)
 				const bool contain = strcmp(obs_data_get_string(look, "fit"), "contain") == 0;
 				const double scale =
 					std::min(1.0, contain ? std::min(across, down) : std::max(across, down));
-				add(slot.choice, width * scale, height * scale);
+				add(slot.choice, width * scale, height * scale, 1.0 / scale);
 			}
 		}
 		return QJsonObject{{"list", list}};
@@ -466,7 +477,8 @@ std::vector<MosaicCell> RemoteSetup::video_cells(const Wish &wish)
 	const QJsonArray list = found ? found->value(QLatin1String("list")).toArray() : QJsonArray();
 	for (const QJsonValue one : list)
 		wishes.push_back({text(one.toObject(), "id"), one.toObject().value(QLatin1String("width")).toDouble(),
-				  one.toObject().value(QLatin1String("height")).toDouble()});
+				  one.toObject().value(QLatin1String("height")).toDouble(),
+				  one.toObject().value(QLatin1String("room")).toDouble()});
 	return arrange_mosaic(wishes, LiveVideo::width, LiveVideo::height);
 }
 

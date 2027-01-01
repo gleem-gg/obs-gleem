@@ -19,9 +19,11 @@
 #include "gleem-dock.hpp"
 
 #include "gleem-account.hpp"
+#include "native-dialog.hpp"
 #include "scene-switcher.hpp"
 #include "sign-in-dialog.hpp"
 #include "switching-dialog.hpp"
+#include "wheel-guard.hpp"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -200,6 +202,7 @@ SidekickPanel::SidekickPanel(QWidget *parent) : QWidget(parent)
 		spin->setRange(500, 50000);
 		spin->setSingleStep(500);
 		spin->setToolTip(text(tip));
+		WheelGuard::install(spin);
 		connect(spin, &QSpinBox::valueChanged, this, [this] {
 			bitrate_edited_ = true;
 			show_controls(device_);
@@ -352,6 +355,9 @@ GleemDock::GleemDock(QWidget *parent) : QWidget(parent)
 	account_row->addWidget(account_, 1);
 	account_row->addWidget(account_button_);
 	layout->addLayout(account_row);
+	auto *scenes = new QPushButton(text("Gleem.Native.Open"), body);
+	layout->addWidget(scenes);
+	connect(scenes, &QPushButton::clicked, this, [] { show_native_dialog(); });
 
 	auto *devices = new QGroupBox(text("Gleem.Dock.Sidekicks"), body);
 	list_ = new QVBoxLayout(devices);

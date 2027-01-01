@@ -208,9 +208,12 @@ void save(void *data, obs_data_t *settings)
 	OBSSourceAutoRelease child = s->get_child();
 	if (!child)
 		return;
+	std::lock_guard lock(s->mutex);
+	// Another choice that the slot takes with the next frame must stay.
+	if (s->child_uuid != obs_data_get_string(settings, "source_uuid"))
+		return;
 	obs_data_set_string(settings, "source_uuid", obs_source_get_uuid(child));
 	obs_data_set_string(settings, "source_name", obs_source_get_name(child));
-	std::lock_guard lock(s->mutex);
 	s->child_uuid = obs_source_get_uuid(child);
 	s->child_name = obs_source_get_name(child);
 }
@@ -420,34 +423,51 @@ void release_slot_choices()
 		obs_source_release(s);
 }
 
+namespace {
+
+// What a slot of this kind is meant to show, the best first.
+std::vector<const char *> source_kinds(const std::string &slot)
+{
+	if (slot == "irl")
+		return {"gleem_irl_sidekick"};
+#if defined(_WIN32)
+	if (slot == "camera")
+		return {"dshow_input"};
+	if (slot == "game")
+		return {"game_capture", "window_capture"};
+	if (slot == "screen")
+		return {"monitor_capture", "window_capture"};
+#elif defined(__APPLE__)
+	if (slot == "camera")
+		return {"macos-avcapture", "macos-avcapture-fast", "av_capture_input"};
+	if (slot == "game" || slot == "screen")
+		return {"screen_capture", "display_capture", "window_capture"};
+#else
+	if (slot == "camera")
+		return {"v4l2_input", "pipewire-camera-source"};
+	if (slot == "game" || slot == "screen")
+		return {"pipewire-screen-capture-source", "pipewire-desktop-capture-source",
+			"pipewire-window-capture-source", "xshm_input", "xcomposite_input"};
+#endif
+	return {};
+}
+
+} // namespace
+
 std::string slot_source_kind(const std::string &slot)
 {
-	std::vector<const char *> kinds;
-	if (slot == "irl")
-		kinds = {"gleem_irl_sidekick"};
-#if defined(_WIN32)
-	else if (slot == "camera")
-		kinds = {"dshow_input"};
-	else if (slot == "game")
-		kinds = {"game_capture"};
-	else if (slot == "screen")
-		kinds = {"monitor_capture"};
-#elif defined(__APPLE__)
-	else if (slot == "camera")
-		kinds = {"macos-avcapture", "av_capture_input_v2", "av_capture_input"};
-	else if (slot == "game" || slot == "screen")
-		kinds = {"screen_capture", "display_capture"};
-#else
-	else if (slot == "camera")
-		kinds = {"v4l2_input"};
-	else if (slot == "game" || slot == "screen")
-		kinds = {"pipewire-screen-capture-source", "pipewire-desktop-capture-source", "xshm_input_v2",
-			 "xshm_input"};
-#endif
-	for (const char *kind : kinds)
-		if (obs_source_get_display_name(kind))
+	for (const char *kind : source_kinds(slot))
+		if (obs_source_get_display_name(obs_get_latest_input_type_id(kind)))
 			return kind;
 	return {};
+}
+
+bool slot_takes(const std::string &slot, obs_source_t *source)
+{
+	const std::vector<const char *> kinds = source_kinds(slot);
+	const char *id = obs_source_get_unversioned_id(source);
+	return kinds.empty() ||
+	       (id && std::any_of(kinds.begin(), kinds.end(), [&](const char *kind) { return strcmp(kind, id) == 0; }));
 }
 
 void set_slot_choice(obs_source_t *slot, const std::string &uuid)
@@ -470,7 +490,7 @@ obs_source_t *create_slot_choice(obs_source_t *slot)
 
 	std::string base = obs_data_get_string(settings, "slot_name");
 	if (base.empty())
-		base = obs_source_get_display_name(kind.c_str());
+		base = obs_source_get_display_name(obs_get_latest_input_type_id(kind.c_str()));
 	std::string name = base;
 	for (int i = 2;; i++) {
 		OBSSourceAutoRelease taken = obs_get_source_by_name(name.c_str());

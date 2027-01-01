@@ -38,6 +38,10 @@ std::string slot_source_kind(const std::string &slot);
 // Put an OBS source, by uuid, into a slot; empty takes it out.
 void set_slot_choice(obs_source_t *slot, const std::string &uuid);
 
+// Whether a source is what a slot of this kind ("camera", "game", ...) is meant
+// for. A slot without a kind takes everything.
+bool slot_takes(const std::string &slot, obs_source_t *source);
+
 // What a slot shows right now, by uuid, or empty.
 std::string slot_shown(obs_source_t *slot);
 

@@ -22,6 +22,7 @@
 #include "native-scenes.hpp"
 #include "sign-in-dialog.hpp"
 #include "slot-source.hpp"
+#include "wheel-guard.hpp"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -73,6 +74,9 @@ const char *result_key(FetchResult result)
 	}
 	return "Gleem.Native.Failed";
 }
+
+// In a slot's list instead of a source: make a new one.
+constexpr const char *new_source = "new";
 
 class NativeDialog : public QDialog {
 public:
@@ -272,7 +276,7 @@ private:
 	{
 		QStringList now;
 		for (const native_scenes::SlotRow &slot : scene.slots) {
-			now << from(slot.uuid) << from(slot.name) << from(slot.choice);
+			now << from(slot.uuid) << from(slot.name) << from(slot.kind) << from(slot.choice);
 			OBSSourceAutoRelease source = obs_get_source_by_uuid(slot.uuid.c_str());
 			for (const auto &[choice, name] : slot_choices(source))
 				now << from(choice) << from(name);
@@ -293,12 +297,26 @@ private:
 			add_slot_row(slot, line++);
 	}
 
+	static void create(obs_source_t *slot)
+	{
+		OBSSourceAutoRelease made = create_slot_choice(slot);
+		if (made)
+			obs_frontend_open_source_properties(made);
+	}
+
 	void add_slot_row(const native_scenes::SlotRow &slot, int line)
 	{
 		OBSSourceAutoRelease source = obs_get_source_by_uuid(slot.uuid.c_str());
 		auto *combo = new QComboBox(this);
 		combo->setObjectName(from("gleemSlot/" + slot.name));
+		WheelGuard::install(combo);
 		combo->addItem(text("Gleem.Slot.Nothing"), "");
+		const std::string kind = slot_source_kind(slot.kind);
+		if (!kind.empty())
+			combo->addItem(text("Gleem.Native.NewOf")
+					       .arg(QString::fromUtf8(obs_source_get_display_name(
+						       obs_get_latest_input_type_id(kind.c_str())))),
+				       new_source);
 		for (const auto &[choice, name] : slot_choices(source))
 			combo->addItem(from(name), from(choice));
 		if (!slot.choice.empty() && combo->findData(from(slot.choice)) < 0)
@@ -308,7 +326,9 @@ private:
 		const std::string uuid = slot.uuid;
 		connect(combo, &QComboBox::activated, this, [this, combo, uuid] {
 			OBSSourceAutoRelease slot_source = obs_get_source_by_uuid(uuid.c_str());
-			if (slot_source)
+			if (slot_source && combo->currentData().toString() == new_source)
+				create(slot_source);
+			else if (slot_source)
 				set_slot_choice(slot_source, combo->currentData().toString().toStdString());
 			QTimer::singleShot(0, this, [this] { refresh_scenes(); });
 		});
@@ -316,15 +336,15 @@ private:
 		// With something chosen the button sets that up, else it makes one.
 		auto *button =
 			new QPushButton(text(slot.choice.empty() ? "Gleem.Native.New" : "Gleem.Native.SetUp"), this);
-		button->setEnabled(!slot.choice.empty() || !slot_source_kind(slot.kind).empty());
+		button->setEnabled(!slot.choice.empty() || !kind.empty());
 		const std::string choice = slot.choice;
 		connect(button, &QPushButton::clicked, this, [this, uuid, choice] {
 			OBSSourceAutoRelease slot_source = obs_get_source_by_uuid(uuid.c_str());
-			OBSSourceAutoRelease chosen = !choice.empty() ? obs_get_source_by_uuid(choice.c_str())
-						      : slot_source   ? create_slot_choice(slot_source)
-								      : nullptr;
+			OBSSourceAutoRelease chosen = choice.empty() ? nullptr : obs_get_source_by_uuid(choice.c_str());
 			if (chosen)
 				obs_frontend_open_source_properties(chosen);
+			else if (choice.empty() && slot_source)
+				create(slot_source);
 			QTimer::singleShot(0, this, [this] { refresh_scenes(); });
 		});
 

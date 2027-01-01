@@ -90,6 +90,11 @@ target_sources(
     src/native-scenes.hpp
     src/native-dialog.cpp
     src/native-dialog.hpp
+    src/scene-menu.cpp
+    src/scene-menu.hpp
+    src/settings-dialog.cpp
+    src/settings-dialog.hpp
+    src/wheel-guard.hpp
     src/source-common.cpp
     src/source-common.hpp
     src/log-redact.cpp

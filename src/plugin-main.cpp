@@ -20,13 +20,13 @@
 #include "gleem-dock.hpp"
 #include "layers-source.hpp"
 #include "log-redact.hpp"
-#include "native-dialog.hpp"
 #include "native-scenes.hpp"
 #include "overlay-source.hpp"
+#include "scene-menu.hpp"
 #include "scene-switcher.hpp"
+#include "settings-dialog.hpp"
 #include "sidekick-controls.hpp"
 #include "sidekick-source.hpp"
-#include "sign-in-dialog.hpp"
 #include "slot-source.hpp"
 #include "source-common.hpp"
 
@@ -61,12 +61,11 @@ bool obs_module_load(void)
 	register_slot_source();
 	register_layers_source();
 	native_scenes::start();
-	obs_frontend_add_tools_menu_item(
-		obs_module_text("Gleem.Native.Menu"), [](void *) { show_native_dialog(); }, nullptr);
+	start_scene_menu();
 	SceneSwitcher::instance().load();
 	register_gleem_dock();
 	obs_frontend_add_tools_menu_item(
-		obs_module_text("Gleem.Menu.Account"), [](void *) { SignInDialog::run(); }, nullptr);
+		obs_module_text("Gleem.Menu.Settings"), [](void *) { show_settings_dialog(); }, nullptr);
 
 	obs_log(LOG_INFO, "loaded (version %s)", PLUGIN_VERSION);
 	return true;
@@ -79,6 +78,7 @@ void obs_module_post_load(void)
 
 void obs_module_unload(void)
 {
+	stop_scene_menu();
 	native_scenes::stop();
 	SceneSwitcher::instance().unload();
 	GleemAccount::instance().shutdown();

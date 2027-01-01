@@ -38,8 +38,6 @@ namespace {
 
 // In a scene's private settings, which OBS saves with it.
 constexpr const char *link_key = "gleem";
-// On an item whose slot is gone from the overlay.
-constexpr const char *orphan_key = "gleem_orphan";
 
 bool running = false;
 QTimer *timer = nullptr;
@@ -184,17 +182,24 @@ std::vector<Part> parts_of(const NativeScene &native)
 	return parts;
 }
 
-// Undoing something else can take a part away that came with a later publish.
-bool has_all_parts(obs_source_t *source, obs_data_t *link, const NativeScene &native)
+// Whether a scene has exactly the overlay's parts. Undoing something can take
+// one away that came with a later publish, or bring back one that went.
+bool has_its_parts(obs_source_t *source, obs_data_t *link, const NativeScene &native)
 {
 	const std::vector<Placed> items = placed_items(obs_scene_from_source(source),
 						       obs_data_get_string(link, "overlay_id"),
 						       obs_data_get_string(link, "layout"));
-	for (const Part &part : parts_of(native))
-		if (std::none_of(items.begin(), items.end(),
-				 [&](const Placed &placed) { return placed.part == part.name; }))
-			return false;
-	return true;
+	const std::vector<Part> parts = parts_of(native);
+	return std::all_of(parts.begin(), parts.end(),
+			   [&](const Part &part) {
+				   return std::any_of(items.begin(), items.end(),
+						      [&](const Placed &placed) { return placed.part == part.name; });
+			   }) &&
+	       std::all_of(items.begin(), items.end(), [&](const Placed &placed) {
+		       return placed.part.empty() || std::any_of(parts.begin(), parts.end(), [&](const Part &part) {
+				      return part.name == placed.part;
+			      });
+	       });
 }
 
 // How the overlay's canvas sits on OBS's: as large as fits, in the middle.
@@ -242,6 +247,45 @@ void place(obs_sceneitem_t *item, const Fit &fit, const NativeLayer *slot)
 	obs_sceneitem_defer_update_end(item);
 }
 
+// What a slot showed is remembered per kind, so one that is a camera again shows
+// the camera again.
+std::string choice_key(const std::string &slot, const std::string &kind)
+{
+	return slot + "/" + kind;
+}
+
+// What a slot showed the last time it was of this kind, if that still exists.
+std::string last_choice(obs_data_t *link, const NativeLayer &slot)
+{
+	OBSDataAutoRelease choices = obs_data_get_obj(link, "choices");
+	const std::string uuid = choices ? obs_data_get_string(choices, choice_key(slot.id, slot.slot).c_str()) : "";
+	OBSSourceAutoRelease source = uuid.empty() ? nullptr : obs_get_source_by_uuid(uuid.c_str());
+	return source ? uuid : "";
+}
+
+// A camera slot that became a game slot should ask for a game, not go on with
+// the camera.
+void take_new_kind(obs_source_t *slot, obs_data_t *settings, obs_data_t *link, const NativeLayer &layer)
+{
+	OBSDataAutoRelease old = obs_source_get_settings(slot);
+	if (layer.slot == obs_data_get_string(old, "slot"))
+		return;
+	OBSSourceAutoRelease shown = obs_get_source_by_uuid(obs_data_get_string(old, "source_uuid"));
+	if (!shown || !slot_takes(layer.slot, shown))
+		obs_data_set_string(settings, "source_uuid", last_choice(link, layer).c_str());
+}
+
+// A slot renamed in the editor is renamed in OBS, unless the user did already.
+void rename_slot(obs_source_t *slot, const NativeLayer &layer)
+{
+	OBSDataAutoRelease old = obs_source_get_settings(slot);
+	const std::string before = obs_data_get_string(old, "slot_name");
+	const std::string name = obs_source_get_name(slot);
+	if (before.empty() || layer.name.empty() || before == layer.name || name.rfind(before + " – ", 0) != 0)
+		return;
+	obs_source_set_name(slot, free_name(layer.name + name.substr(before.size())).c_str());
+}
+
 // Without `move`, what is there stays where the user put it; parts that are
 // new still come and old ones still go, or some of the overlay would be missing.
 void sync(obs_source_t *source, obs_data_t *link, const NativeScene &native, bool move)
@@ -269,15 +313,15 @@ void sync(obs_source_t *source, obs_data_t *link, const NativeScene &native, boo
 		if (part.slot) {
 			OBSDataAutoRelease settings = slot_settings(*part.slot, overlay, layout);
 			if (item) {
-				obs_source_update(obs_sceneitem_get_source(item), settings);
+				obs_source_t *slot = obs_sceneitem_get_source(item);
+				take_new_kind(slot, settings, link, *part.slot);
+				rename_slot(slot, *part.slot);
+				obs_source_update(slot, settings);
 			} else {
 				const std::string base = part.slot->name.empty() ? "Slot" : part.slot->name;
 				const std::string name = free_name(base + " – " + obs_source_get_name(source));
 				// A slot that was here before shows the same again.
-				OBSDataAutoRelease choices = obs_data_get_obj(link, "choices");
-				if (choices)
-					obs_data_set_string(settings, "source_uuid",
-							    obs_data_get_string(choices, part.slot->id.c_str()));
+				obs_data_set_string(settings, "source_uuid", last_choice(link, *part.slot).c_str());
 				OBSSourceAutoRelease made =
 					obs_source_create(slot_source_id, name.c_str(), settings, nullptr);
 				item = obs_scene_add(scene, made);
@@ -300,12 +344,6 @@ void sync(obs_source_t *source, obs_data_t *link, const NativeScene &native, boo
 		if (!item)
 			continue;
 
-		OBSDataAutoRelease own = obs_sceneitem_get_private_settings(item);
-		if (obs_data_get_bool(own, orphan_key)) {
-			obs_data_erase(own, orphan_key);
-			obs_sceneitem_set_visible(item, true);
-			obs_sceneitem_set_locked(item, true);
-		}
 		if (found.grouped)
 			continue;
 		if (move || is_new)
@@ -313,23 +351,13 @@ void sync(obs_source_t *source, obs_data_t *link, const NativeScene &native, boo
 		order.push_back(item);
 	}
 
-	// Parts the overlay no longer has. A slot keeps what was chosen for it:
-	// it is hidden, not removed.
+	// Parts the overlay no longer has. What a slot showed is not touched.
 	for (const Placed &placed : items) {
 		// A second copy of a part the user made is theirs.
 		if (placed.part.empty() ||
 		    std::any_of(parts.begin(), parts.end(), [&](const Part &part) { return part.name == placed.part; }))
 			continue;
-		if (placed.part.rfind("layers/", 0) == 0) {
-			obs_sceneitem_remove(placed.item);
-			continue;
-		}
-		OBSDataAutoRelease own = obs_sceneitem_get_private_settings(placed.item);
-		if (!obs_data_get_bool(own, orphan_key)) {
-			obs_data_set_bool(own, orphan_key, true);
-			obs_sceneitem_set_visible(placed.item, false);
-			obs_sceneitem_set_locked(placed.item, false);
-		}
+		obs_sceneitem_remove(placed.item);
 	}
 
 	// Bring Gleem's items into order among themselves. Known ones trade
@@ -383,7 +411,7 @@ void follow(obs_source_t *source, const NativeFeed &feed, bool again = false)
 	if (!link || !native)
 		return;
 	const bool is_new = native->signature != obs_data_get_string(link, "applied");
-	if (!again && !is_new && has_all_parts(source, link, *native))
+	if (!again && !is_new && has_its_parts(source, link, *native))
 		return;
 	// Only to put back what is missing, nothing else moves.
 	sync(source, link, *native, again || (is_new && obs_data_get_bool(link, "linked")));
@@ -435,7 +463,8 @@ void look_after_slots()
 				continue;
 			OBSDataAutoRelease settings = obs_source_get_settings(obs_sceneitem_get_source(placed.item));
 			const std::string choice = obs_data_get_string(settings, "source_uuid");
-			const std::string slot = placed.part.substr(strlen("slot/"));
+			const std::string slot =
+				choice_key(placed.part.substr(strlen("slot/")), obs_data_get_string(settings, "slot"));
 			if (choice == obs_data_get_string(choices, slot.c_str()))
 				continue;
 			obs_data_set_string(choices, slot.c_str(), choice.c_str());
@@ -574,8 +603,7 @@ std::vector<SceneRow> list()
 			for (const Placed &placed :
 			     placed_items(obs_scene_from_source(source), obs_data_get_string(link, "overlay_id"),
 					  obs_data_get_string(link, "layout"))) {
-				OBSDataAutoRelease own = obs_sceneitem_get_private_settings(placed.item);
-				if (placed.part.rfind("slot/", 0) != 0 || obs_data_get_bool(own, orphan_key))
+				if (placed.part.rfind("slot/", 0) != 0)
 					continue;
 				obs_source_t *slot = obs_sceneitem_get_source(placed.item);
 				OBSDataAutoRelease settings = obs_source_get_settings(slot);

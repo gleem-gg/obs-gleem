@@ -43,14 +43,14 @@ On Windows, the installer puts the plugin in `C:\ProgramData\obs-studio\plugins\
 ### Gleem scenes
 
 1. Publish an overlay in the Overlay Editor on gleem.gg.
-2. In OBS, open **Tools → Gleem scenes**, pick the overlay and its layout, and click **Add scene**.
+2. In OBS, right-click in the scene list and choose **Add Gleem Scene…**. Pick the overlay and its layout, and click **Add scene**.
 3. For each slot, choose one of your sources, or click **Create…** to make a new one.
 
 A slot only shows a source: the camera keeps its own filters and its own entry in the mixer, and can be in several slots, each with its own corners.
 
 If several visible slots in a scene show the same source, its sound is mixed in once.
 
-Gleem's items are locked. To leave one out, hide it: a deleted one comes back. If you move one anyway, the next time you publish puts it back; turn off **Move items when I publish changes on gleem.gg** to keep your positions. If you delete a slot in the editor, its item is only hidden in OBS. An HDR camera is shown in SDR in a slot.
+Gleem's items are locked. To leave one out, hide it: a deleted one comes back. If you move one anyway, the next time you publish puts it back; turn off **Move items when I publish changes on gleem.gg** to keep your positions. If you delete a slot in the editor, its item goes from OBS too; a source that only this slot showed is gone after the next restart. If you change what a slot is for, such as from camera to game, it asks for a new source. An HDR camera is shown in SDR in a slot.
 
 ### Overlays as one source
 
@@ -66,7 +66,7 @@ If you signed in with version 0.1, click **Allow access to your overlays** and a
 2. Click **Sign in with Gleem**. Your browser opens gleem.gg; check that it shows the same code, then approve.
 3. Pick your IRL Sidekick from the list and click **OK**.
 
-The source's properties show its current status, such as "Waiting for the IRL Sidekick to go live". You can also open **Tools → Gleem Account** to see who is signed in or to sign out. Signing out revokes the sign-in on gleem.gg.
+The source's properties show its current status, such as "Waiting for the IRL Sidekick to go live". You can also open **Tools → Gleem Settings** to see who is signed in or to sign out. Signing out revokes the sign-in on gleem.gg.
 
 | Setting | What it does |
 | --- | --- |
@@ -181,6 +181,7 @@ flatpak run --command=sh com.obsproject.Studio -c 'export XDG_CONFIG_HOME=/tmp/o
 | `src/scene-switcher.cpp` | Scene switching: decides with each answer, every 2 seconds while it is on. Also its settings, hotkeys and obs-websocket requests. |
 | `src/sidekick-controls.cpp` | Sends `POST /api/v1/irl/devices/{uuid}/commands` and `PUT …/bitrate` (scope `irl:write`) and reads the outcome from the device list. |
 | `src/gleem-dock.cpp`, `src/switching-dialog.cpp` | The dock and the scene switching settings. |
+| `src/scene-menu.cpp`, `src/settings-dialog.cpp` | **Add Gleem Scene…** in OBS's scene list, and the settings window. |
 | `src/log-redact.cpp` | Wraps OBS's log handler and redacts play tickets and overlay addresses. FFmpeg's own messages that bypass OBS's log, written straight to stderr, are not covered. |
 
 The pull URL comes from `GET /api/v1/irl/devices/{uuid}/playback` (scope `irl:read`), an overlay's from `GET /api/v1/overlays/{id}` (scope `overlays:read`).

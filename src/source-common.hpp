@@ -78,3 +78,24 @@ void refresh_source_properties(obs_source_t *source);
 // The same for every Gleem source, e.g. after signing in or when a list from
 // gleem.gg changed. Safe from any thread.
 void refresh_gleem_properties();
+
+/**
+ * Draws premultiplied colors the way a web page mixes them, in plain sRGB, so
+ * see-through parts of an overlay look as they do in the editor; OBS would
+ * mix them in linear light. On an HDR canvas there is no such way, and it is
+ * OBS's mixing after all. Graphics thread.
+ */
+class PageBlending {
+public:
+	PageBlending();
+	~PageBlending();
+	PageBlending(const PageBlending &) = delete;
+	PageBlending &operator=(const PageBlending &) = delete;
+
+	bool linear() const { return linear_; }
+	void set_texture(gs_eparam_t *image, gs_texture_t *texture) const;
+
+private:
+	bool linear_;
+	bool previous_;
+};

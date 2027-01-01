@@ -173,3 +173,24 @@ void refresh_gleem_properties()
 		},
 		nullptr, false);
 }
+
+PageBlending::PageBlending() : linear_(gs_get_color_space() != GS_CS_SRGB), previous_(gs_framebuffer_srgb_enabled())
+{
+	gs_enable_framebuffer_srgb(linear_);
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+}
+
+PageBlending::~PageBlending()
+{
+	gs_blend_state_pop();
+	gs_enable_framebuffer_srgb(previous_);
+}
+
+void PageBlending::set_texture(gs_eparam_t *image, gs_texture_t *texture) const
+{
+	if (linear_)
+		gs_effect_set_texture_srgb(image, texture);
+	else
+		gs_effect_set_texture(image, texture);
+}

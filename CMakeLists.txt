@@ -65,6 +65,20 @@ target_sources(
     src/sidekick-source.hpp
     src/overlay-source.cpp
     src/overlay-source.hpp
+    src/fmp4.cpp
+    src/fmp4.hpp
+    src/native-feed.cpp
+    src/native-feed.hpp
+    src/layers-source.cpp
+    src/layers-source.hpp
+    src/shape.cpp
+    src/shape.hpp
+    src/slot-source.cpp
+    src/slot-source.hpp
+    src/native-scenes.cpp
+    src/native-scenes.hpp
+    src/native-dialog.cpp
+    src/native-dialog.hpp
     src/source-common.cpp
     src/source-common.hpp
     src/log-redact.cpp

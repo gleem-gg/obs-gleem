@@ -138,6 +138,13 @@ public:
 	FetchResult overlay_page(const std::string &id, const std::string &layout, OverlayPage &page,
 				 std::string &error, const std::atomic<bool> *cancel = nullptr);
 
+	// One layout taken apart into layers, as the JSON gleem.gg sends, and a
+	// picture of it. Block, until `cancel`.
+	FetchResult overlay_scene(const std::string &id, const std::string &layout, std::string &json,
+				  std::string &error, const std::atomic<bool> *cancel);
+	FetchResult overlay_picture(const std::string &id, const std::string &key, std::string &png, std::string &error,
+				    const std::atomic<bool> *cancel);
+
 	// Goes up when someone signs in or out, so sources try again at once.
 	uint64_t sign_in_count() const;
 
@@ -168,6 +175,8 @@ private:
 	HttpResponse api_get(const std::string &path, const std::atomic<bool> *cancel = nullptr);
 
 	void refresh_overlays();
+	FetchResult fetch_overlay(const std::string &id, const std::string &path, std::string &body, std::string &error,
+				  const std::atomic<bool> *cancel);
 
 	void sign_in_loop(uint64_t generation);
 	void poll_loop();

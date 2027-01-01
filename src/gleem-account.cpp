@@ -826,6 +826,38 @@ FetchResult GleemAccount::overlay_page(const std::string &id, const std::string 
 	return FetchResult::Ok;
 }
 
+FetchResult GleemAccount::fetch_overlay(const std::string &id, const std::string &path, std::string &body,
+					std::string &error, const std::atomic<bool> *cancel)
+{
+	// As in overlay_page: the id comes from a scene collection file.
+	if (id.empty() ||
+	    id.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos)
+		return FetchResult::NotFound;
+	if (!signed_in())
+		return FetchResult::SignedOut;
+
+	HttpResponse response = api_get("/api/v1/overlays/" + id + path, cancel);
+	const FetchResult result = fetch_result(response);
+	if (result != FetchResult::Ok) {
+		error = api_error(response);
+		return result == FetchResult::SignedOut && signed_in() ? FetchResult::Failed : result;
+	}
+	body = std::move(response.body);
+	return result;
+}
+
+FetchResult GleemAccount::overlay_scene(const std::string &id, const std::string &layout, std::string &json,
+					std::string &error, const std::atomic<bool> *cancel)
+{
+	return fetch_overlay(id, layout == "vertical" ? "/scene/vertical" : "/scene/landscape", json, error, cancel);
+}
+
+FetchResult GleemAccount::overlay_picture(const std::string &id, const std::string &key, std::string &png,
+					  std::string &error, const std::atomic<bool> *cancel)
+{
+	return fetch_overlay(id, "/pictures/" + key, png, error, cancel);
+}
+
 void GleemAccount::watch()
 {
 	{

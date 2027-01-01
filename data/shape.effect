@@ -1,0 +1,71 @@
+uniform float4x4 ViewProj;
+uniform texture2d image;
+
+// The slot in canvas pixels, and each corner's rounding in them.
+uniform float2 size;
+uniform float4 corners; // top left, top right, bottom right, bottom left
+uniform float border;
+uniform float4 border_color;
+uniform float opacity;
+// Which part of the picture fills the slot, and a slot pixel in it.
+uniform float2 uv_offset;
+uniform float2 uv_scale;
+uniform float2 uv_pixel;
+
+sampler_state linear_sampler {
+	Filter    = Linear;
+	AddressU  = Clamp;
+	AddressV  = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 picture(float2 uv)
+{
+	float2 inside = step(float2(0.0, 0.0), uv) * step(uv, float2(1.0, 1.0));
+	return image.Sample(linear_sampler, uv) * inside.x * inside.y;
+}
+
+float4 PSDraw(VertData v_in) : TARGET
+{
+	float2 from_center = (v_in.uv - 0.5) * size;
+	float top = from_center.x < 0.0 ? corners.x : corners.y;
+	float bottom = from_center.x < 0.0 ? corners.w : corners.z;
+	float radius = from_center.y < 0.0 ? top : bottom;
+	float2 q = abs(from_center) - size * 0.5 + radius;
+	float edge = min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0, 0.0))) - radius;
+
+	// Four looks per pixel, so a large camera in a small slot stays smooth.
+	float2 uv = v_in.uv * uv_scale + uv_offset;
+	float2 quarter = uv_pixel * 0.25;
+	float4 color = (picture(uv + float2(-quarter.x, -quarter.y)) + picture(uv + float2(quarter.x, -quarter.y)) +
+			picture(uv + float2(-quarter.x, quarter.y)) + picture(uv + float2(quarter.x, quarter.y))) *
+		       0.25;
+
+	// One pixel of the screen, whatever size the slot has on it.
+	float pixel = max(length(ddx(from_center)), 0.001);
+	float on_border = border > 0.0 ? saturate((edge + border) / pixel + 0.5) : 0.0;
+	color = lerp(color, border_color, on_border);
+
+	return color * saturate(0.5 - edge / pixel) * opacity;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDraw(v_in);
+	}
+}

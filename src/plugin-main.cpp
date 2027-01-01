@@ -17,10 +17,14 @@
  */
 
 #include "gleem-account.hpp"
+#include "layers-source.hpp"
 #include "log-redact.hpp"
+#include "native-dialog.hpp"
+#include "native-scenes.hpp"
 #include "overlay-source.hpp"
 #include "sidekick-source.hpp"
 #include "sign-in-dialog.hpp"
+#include "slot-source.hpp"
 #include "source-common.hpp"
 
 #include <obs-frontend-api.h>
@@ -51,6 +55,11 @@ bool obs_module_load(void)
 	GleemAccount::instance().set_changed_callback(refresh_gleem_properties);
 	register_sidekick_source();
 	register_overlay_source();
+	register_slot_source();
+	register_layers_source();
+	native_scenes::start();
+	obs_frontend_add_tools_menu_item(
+		obs_module_text("Gleem.Native.Menu"), [](void *) { show_native_dialog(); }, nullptr);
 	obs_frontend_add_tools_menu_item(
 		obs_module_text("Gleem.Menu.Account"), [](void *) { SignInDialog::run(); }, nullptr);
 
@@ -60,6 +69,7 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	native_scenes::stop();
 	GleemAccount::instance().shutdown();
 	remove_log_redaction();
 	curl_global_cleanup();

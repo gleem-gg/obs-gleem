@@ -1,0 +1,43 @@
+/*
+ * obs-gleem
+ * Copyright (C) 2027 Anikeen UG (haftungsbeschränkt) & Co. KG
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#pragma once
+
+#include <obs-module.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+inline constexpr const char *slot_source_id = "gleem_slot";
+
+void register_slot_source();
+
+// The sources a slot can show, by uuid and name, as OBS lists them.
+std::vector<std::pair<std::string, std::string>> slot_choices(obs_source_t *slot);
+
+// The kind of OBS source a slot is made for on this computer ("camera" gives
+// a capture device), or empty when this OBS has none.
+std::string slot_source_kind(const std::string &slot);
+
+// Put an OBS source, by uuid, into a slot; empty takes it out.
+void set_slot_choice(obs_source_t *slot, const std::string &uuid);
+
+// Make a new source of the kind the slot is for and put it in. Returns a
+// reference, or null when that is not possible.
+obs_source_t *create_slot_choice(obs_source_t *slot);

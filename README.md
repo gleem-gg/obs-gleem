@@ -4,6 +4,12 @@ An OBS Studio plugin that brings your Gleem overlays and your IRL Sidekick into 
 
 ## Features
 
+- **Gleem scenes.** Turns an overlay into a real OBS scene, with your camera or game in its slots.
+  - Things you design behind a slot stay behind it, and things in front stay in front.
+  - Rounded corners, borders and fit come from the Overlay Editor. You need no other plugin for them.
+  - Text, shapes and images are plain pictures in OBS. Only live content, such as widgets, runs in a browser.
+  - What you publish on gleem.gg updates the scene, also while you are live. Your own sources in it stay as they are.
+  - Without a connection to gleem.gg, OBS starts with the last version it had, minus the live content.
 - **Gleem Overlay source.** Shows a scene from the Overlay Editor, landscape or vertical, drawn by OBS's own Browser Source. What you publish on gleem.gg shows up by itself.
 - **Gleem IRL Sidekick source.** It behaves like a Media Source, and decoding is done by OBS's own Media Source. Audio filters, monitoring, the mixer and sync offset work as usual.
 - **Sign in with Gleem.** Uses the OAuth device flow: the plugin opens `gleem.gg/activate`, you approve, and that is all. Tokens refresh on their own.
@@ -31,7 +37,17 @@ On Windows, the installer puts the plugin in `C:\ProgramData\obs-studio\plugins\
 
 ## Usage
 
-### Overlays
+### Gleem scenes
+
+1. Publish an overlay in the Overlay Editor on gleem.gg.
+2. In OBS, open **Tools → Gleem scenes**, pick the overlay and its layout, and click **Add scene**.
+3. For each slot, choose one of your sources, or click **Create…** to make a new one.
+
+A slot only shows a source: the camera keeps its own filters and its own entry in the mixer, and can be in several slots, each with its own corners.
+
+Gleem's items are locked. If you move one anyway, the next time you publish puts it back; turn off **Move items when I publish changes on gleem.gg** to keep your positions. If you delete a slot in the editor, its item is only hidden in OBS. An HDR camera is shown in SDR in a slot.
+
+### Overlays as one source
 
 1. Publish an overlay in the Overlay Editor on gleem.gg.
 2. In a scene, add a source with **+** and choose **Gleem Overlay**.

@@ -23,11 +23,17 @@ function(set_target_properties_plugin target)
     PROPERTIES VERSION ${PLUGIN_VERSION} SOVERSION ${PLUGIN_VERSION_MAJOR} PREFIX ""
   )
 
-  install(
-    TARGETS ${target}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/obs-plugins
-  )
+  # OBS 33 and later load plugins from obs-modules/plugins, OBS 31 and 32 only
+  # know obs-plugins. OBS 33 skips the second copy once the first has loaded, so
+  # shipping both covers every supported version. Drop obs-plugins, here and for
+  # the data below, when the minimum is OBS 33.
+  foreach(plugin_dir IN ITEMS obs-modules/plugins obs-plugins)
+    install(
+      TARGETS ${target}
+      RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+      LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/${plugin_dir}
+    )
+  endforeach()
 
   if(TARGET plugin-support)
     target_link_libraries(${target} PRIVATE plugin-support)
@@ -68,11 +74,13 @@ function(target_install_resources target)
       source_group("Resources/${relative_path}" FILES "${data_file}")
     endforeach()
 
-    install(
-      DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data/"
-      DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/obs/obs-plugins/${target}
-      USE_SOURCE_PERMISSIONS
-    )
+    foreach(plugin_dir IN ITEMS obs-modules/plugins obs-plugins)
+      install(
+        DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data/"
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/obs/${plugin_dir}/${target}
+        USE_SOURCE_PERMISSIONS
+      )
+    endforeach()
 
     add_custom_command(
       TARGET ${target}
@@ -91,7 +99,9 @@ endfunction()
 function(target_add_resource target resource)
   message(DEBUG "Add resource '${resource}' to target ${target} at destination '${target_destination}'...")
 
-  install(FILES "${resource}" DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/obs/obs-plugins/${target})
+  foreach(plugin_dir IN ITEMS obs-modules/plugins obs-plugins)
+    install(FILES "${resource}" DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/obs/${plugin_dir}/${target})
+  endforeach()
 
   add_custom_command(
     TARGET ${target}

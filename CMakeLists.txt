@@ -11,8 +11,9 @@ set(GLEEM_OAUTH_CLIENT_ID "gla_ze30f3k4" CACHE STRING "OAuth client id of the Gl
 set(GLEEM_API_URL "https://gleem.gg" CACHE STRING "Default gleem.gg base URL")
 
 # Install into the per-user plugin directory instead of the system one. Inside
-# the OBS Flatpak sandbox XDG_CONFIG_HOME points at
-# ~/.var/app/com.obsproject.Studio/config, which is where Flatpak OBS looks.
+# the OBS Flatpak sandbox XDG_DATA_HOME points at
+# ~/.var/app/com.obsproject.Studio/data, which is where Flatpak OBS looks. Needs
+# OBS 33: older versions only look in XDG_CONFIG_HOME, which is now legacy.
 option(LINUX_PORTABLE "Install into the per-user OBS plugin directory (Linux)" OFF)
 
 include(compilerconfig)
@@ -69,15 +70,15 @@ target_sources(
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
 
 if(LINUX_PORTABLE AND OS_LINUX)
-  if(DEFINED ENV{XDG_CONFIG_HOME} AND NOT "$ENV{XDG_CONFIG_HOME}" STREQUAL "")
-    set(_config_home "$ENV{XDG_CONFIG_HOME}")
+  if(DEFINED ENV{XDG_DATA_HOME} AND NOT "$ENV{XDG_DATA_HOME}" STREQUAL "")
+    set(_data_home "$ENV{XDG_DATA_HOME}")
   else()
-    set(_config_home "$ENV{HOME}/.config")
+    set(_data_home "$ENV{HOME}/.local/share")
   endif()
-  set(_portable "${_config_home}/obs-studio/plugins/${CMAKE_PROJECT_NAME}")
+  set(_portable "${_data_home}/obs-studio/plugins/${CMAKE_PROJECT_NAME}")
   install(
     TARGETS ${CMAKE_PROJECT_NAME}
-    LIBRARY DESTINATION "${_portable}/bin/64bit" COMPONENT portable EXCLUDE_FROM_ALL
+    LIBRARY DESTINATION "${_portable}" COMPONENT portable EXCLUDE_FROM_ALL
   )
   install(DIRECTORY data/ DESTINATION "${_portable}/data" COMPONENT portable EXCLUDE_FROM_ALL)
 endif()

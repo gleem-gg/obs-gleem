@@ -1,30 +1,31 @@
-# Flatpak extension manifest for the Flathub build of OBS Studio (32.x).
+# Flatpak extension manifest for the Flathub build of OBS Studio (33.x).
 #
 # Build and install for the current user:
-#   flatpak install flathub org.freedesktop.Sdk//25.08
+#   flatpak install flathub org.freedesktop.Sdk//26.08
 #   flatpak-builder --user --install --force-clean build-flatpak \
 #       flatpak/com.obsproject.Studio.Plugin.Gleem.yaml
 #
 # The runtime/sdk version must match what `flatpak info com.obsproject.Studio`
-# reports as Runtime/Sdk (org.freedesktop.Platform 25.08 for OBS 32.2).
+# reports as Runtime/Sdk (org.freedesktop.Platform 26.08 for OBS 33.1).
 id: com.obsproject.Studio.Plugin.Gleem
 branch: stable
 runtime: com.obsproject.Studio
 runtime-version: stable
-sdk: org.freedesktop.Sdk//25.08
+sdk: org.freedesktop.Sdk//26.08
 build-extension: true
 separate-locales: false
 appstream-compose: false
 build-options:
-  prefix: /app/plugins/obs-gleem
+  prefix: /app/plugins/Gleem
   env:
     CMAKE_PREFIX_PATH: /app
 modules:
   - name: obs-gleem
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
-      - -DCMAKE_INSTALL_PREFIX=/app/plugins/obs-gleem
+      - -DCMAKE_INSTALL_PREFIX=/app/plugins/Gleem
       - -DCMAKE_INSTALL_LIBDIR=lib
     sources:
       - type: dir

@@ -55,14 +55,14 @@ The build is based on the [OBS plugin template](https://github.com/obsproject/ob
 This uses the OBS Flatpak's own SDK and installs into the sandbox's per-user plugin directory:
 
 ```bash
-flatpak install flathub org.freedesktop.Sdk//25.08   # must match `flatpak info com.obsproject.Studio`
+flatpak install flathub org.freedesktop.Sdk//26.08   # must match `flatpak info com.obsproject.Studio`
 flatpak run --devel --filesystem=$PWD --command=bash com.obsproject.Studio -c '
   cmake -S . -B build-flatpak -G Ninja -DCMAKE_PREFIX_PATH=/app -DCMAKE_BUILD_TYPE=RelWithDebInfo -DLINUX_PORTABLE=ON &&
   cmake --build build-flatpak &&
   cmake --install build-flatpak --component portable'
 ```
 
-This installs to `~/.var/app/com.obsproject.Studio/config/obs-studio/plugins/obs-gleem/`. Alternatively, `./flatpak/build.sh` builds and installs a proper Flatpak extension; it needs `flatpak-builder`.
+This needs OBS 33 or later and installs to `~/.var/app/com.obsproject.Studio/data/obs-studio/plugins/obs-gleem/`. Delete any older copy in `~/.var/app/com.obsproject.Studio/config/obs-studio/plugins/obs-gleem/`, which OBS marks as legacy. Alternatively, `./flatpak/build.sh` builds and installs a proper Flatpak extension; it needs `flatpak-builder`.
 
 ### Windows, macOS, Ubuntu
 

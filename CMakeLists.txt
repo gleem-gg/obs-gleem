@@ -55,6 +55,15 @@ target_sources(
   ${CMAKE_PROJECT_NAME}
   PRIVATE
     src/plugin-main.cpp
+    src/gleem-dock.cpp
+    src/gleem-dock.hpp
+    src/irl-device.cpp
+    src/irl-device.hpp
+    src/obs-websocket-api.h
+    src/scene-switcher.cpp
+    src/scene-switcher.hpp
+    src/switching-dialog.cpp
+    src/switching-dialog.hpp
     src/gleem-http.cpp
     src/gleem-http.hpp
     src/gleem-account.cpp

@@ -39,6 +39,8 @@ constexpr const char *scope = "irl:read overlays:read";
 constexpr const char *fallback_scope = "irl:read";
 constexpr const char *device_grant = "urn:ietf:params:oauth:grant-type:device_code";
 constexpr auto poll_interval = std::chrono::seconds(5);
+// The fastest gleem.gg asks to be polled.
+constexpr auto close_poll_interval = std::chrono::seconds(2);
 // Refresh this long before the access token runs out.
 constexpr int64_t refresh_margin = 60;
 // Opening the properties asks for the overlays; do not fetch them each time.
@@ -251,6 +253,7 @@ void GleemAccount::clear_tokens()
 		account_name_.clear();
 		devices_.clear();
 		devices_loaded_ = false;
+		last_poll_.reset();
 		overlays_.clear();
 		overlays_result_ = FetchResult::Ok;
 		overlays_fetched_at_ = {};
@@ -544,6 +547,7 @@ void GleemAccount::sign_in_loop(uint64_t generation)
 				poll_now_ = true;
 				overlays_fetched_at_ = {};
 				overlays_result_ = FetchResult::Ok;
+				last_poll_.reset();
 				sign_in_count_++;
 			}
 			obs_log(LOG_INFO, "Signed in to Gleem as %s", account_name().c_str());
@@ -610,31 +614,37 @@ bool GleemAccount::refresh_devices(std::string &error)
 		return false;
 	}
 
+	DevicePoll poll;
+	poll.sign_in = sign_in_count();
 	const HttpResponse response = api_get("/api/v1/irl/devices", &stopping_);
-	if (response.status != 200) {
-		error = api_error(response);
-		return false;
+	poll.at = std::chrono::steady_clock::now();
+	poll.result = fetch_result(response);
+	if (poll.result != FetchResult::Ok) {
+		poll.error = api_error(response);
+		// See refresh_overlays().
+		if (poll.result == FetchResult::SignedOut && signed_in())
+			poll.result = FetchResult::Failed;
+	} else if (!parse_irl_devices(response.body, poll.devices)) {
+		poll.result = FetchResult::Failed;
+		poll.error = "Unexpected answer from gleem.gg";
 	}
 
-	OBSDataAutoRelease data = parse(response.body);
-	OBSDataArrayAutoRelease list = data ? obs_data_get_array(data, "data") : nullptr;
-	if (!list) {
-		error = "Unexpected answer from gleem.gg";
+	std::function<void(const DevicePoll &)> polled;
+	{
+		std::lock_guard lock(mutex_);
+		// Someone signed in or out meanwhile: this answers the old sign-in.
+		if (poll.sign_in != sign_in_count_)
+			return true;
+		last_poll_ = poll;
+		polled = polled_;
+	}
+	if (polled)
+		polled(poll);
+	if (poll.result != FetchResult::Ok) {
+		error = poll.error;
 		return false;
 	}
-
-	std::vector<IrlDevice> devices;
-	for (size_t i = 0; i < obs_data_array_count(list); i++) {
-		OBSDataAutoRelease item = obs_data_array_item(list, i);
-		IrlDevice device;
-		device.uuid = obs_data_get_string(item, "uuid");
-		device.name = obs_data_get_string(item, "name");
-		device.online = obs_data_get_bool(item, "online");
-		OBSDataAutoRelease ingest = obs_data_get_obj(item, "ingest");
-		device.publishing = ingest && obs_data_get_bool(ingest, "publishing");
-		if (!device.uuid.empty())
-			devices.push_back(std::move(device));
-	}
+	std::vector<IrlDevice> devices = std::move(poll.devices);
 
 	std::function<void()> changed;
 	{
@@ -826,20 +836,34 @@ FetchResult GleemAccount::overlay_page(const std::string &id, const std::string 
 	return FetchResult::Ok;
 }
 
-void GleemAccount::watch()
+std::optional<DevicePoll> GleemAccount::last_poll() const
+{
+	std::lock_guard lock(mutex_);
+	return last_poll_;
+}
+
+void GleemAccount::set_polled_callback(std::function<void(const DevicePoll &)> callback)
+{
+	std::lock_guard lock(mutex_);
+	polled_ = std::move(callback);
+}
+
+void GleemAccount::watch(bool closely)
 {
 	{
 		std::lock_guard lock(mutex_);
 		watchers_++;
+		close_watchers_ += closely;
 		poll_now_ = true;
 	}
 	wake_.notify_all();
 }
 
-void GleemAccount::unwatch()
+void GleemAccount::unwatch(bool closely)
 {
 	std::lock_guard lock(mutex_);
 	watchers_--;
+	close_watchers_ -= closely;
 }
 
 void GleemAccount::poll_loop()
@@ -874,6 +898,7 @@ void GleemAccount::poll_loop()
 			refresh_overlays();
 
 		std::unique_lock lock(mutex_);
-		wake_.wait_for(lock, poll_interval, [&] { return stopping_ || poll_now_; });
+		wake_.wait_for(lock, close_watchers_ > 0 ? close_poll_interval : poll_interval,
+			       [&] { return stopping_ || poll_now_; });
 	}
 }

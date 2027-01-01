@@ -17,8 +17,10 @@
  */
 
 #include "gleem-account.hpp"
+#include "gleem-dock.hpp"
 #include "log-redact.hpp"
 #include "overlay-source.hpp"
+#include "scene-switcher.hpp"
 #include "sidekick-source.hpp"
 #include "sign-in-dialog.hpp"
 #include "source-common.hpp"
@@ -51,6 +53,8 @@ bool obs_module_load(void)
 	GleemAccount::instance().set_changed_callback(refresh_gleem_properties);
 	register_sidekick_source();
 	register_overlay_source();
+	SceneSwitcher::instance().load();
+	register_gleem_dock();
 	obs_frontend_add_tools_menu_item(
 		obs_module_text("Gleem.Menu.Account"), [](void *) { SignInDialog::run(); }, nullptr);
 
@@ -58,8 +62,14 @@ bool obs_module_load(void)
 	return true;
 }
 
+void obs_module_post_load(void)
+{
+	SceneSwitcher::instance().register_vendor();
+}
+
 void obs_module_unload(void)
 {
+	SceneSwitcher::instance().unload();
 	GleemAccount::instance().shutdown();
 	remove_log_redaction();
 	curl_global_cleanup();

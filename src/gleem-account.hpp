@@ -19,6 +19,7 @@
 #pragma once
 
 #include "gleem-http.hpp"
+#include "irl-device.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -30,14 +31,6 @@
 #include <string>
 #include <thread>
 #include <vector>
-
-struct IrlDevice {
-	std::string uuid;
-	std::string name;
-	bool online = false;
-	// Ingest is receiving the stream, so there is something to pull.
-	bool publishing = false;
-};
 
 // A scene from the Overlay Editor, as the list has it.
 struct OverlayInfo {
@@ -69,6 +62,18 @@ enum class FetchResult {
 	// The overlay exists but is not published in the layout asked for.
 	NoLayout,
 	Failed,
+};
+
+// How one request for the device list went.
+struct DevicePoll {
+	FetchResult result = FetchResult::Failed;
+	// What went wrong, for people.
+	std::string error;
+	// Only with an answer.
+	std::vector<IrlDevice> devices;
+	std::chrono::steady_clock::time_point at;
+	// The sign-in it was made with.
+	uint64_t sign_in = 0;
 };
 
 enum class AuthMode {
@@ -142,9 +147,15 @@ public:
 	uint64_t sign_in_count() const;
 
 	// Sources register while they exist, so the list is only polled while
-	// someone needs it.
-	void watch();
-	void unwatch();
+	// someone needs it. `closely` polls as often as gleem.gg allows, for
+	// scene switching; give unwatch() the same.
+	void watch(bool closely = false);
+	void unwatch(bool closely = false);
+
+	// The latest request for the device list; empty before the first one of
+	// this sign-in. The callback gets every one, on the thread that made it.
+	std::optional<DevicePoll> last_poll() const;
+	void set_polled_callback(std::function<void(const DevicePoll &)> callback);
 
 	// Called, from the polling thread, when the device or the overlay list
 	// changed: devices added, renamed, gone on- or offline.
@@ -206,5 +217,8 @@ private:
 	std::atomic<bool> stopping_{false};
 	bool poll_now_ = false;
 	int watchers_ = 0;
+	int close_watchers_ = 0;
+	std::optional<DevicePoll> last_poll_;
+	std::function<void(const DevicePoll &)> polled_;
 	std::function<void()> changed_;
 };

@@ -52,6 +52,15 @@ If several visible slots in a scene show the same source, its sound is mixed in 
 
 Gleem's items are locked. To leave one out, hide it: a deleted one comes back. If you move one anyway, the next time you publish puts it back; turn off **Move items when I publish changes on gleem.gg** to keep your positions. If you delete a slot in the editor, its item goes from OBS too; a source that only this slot showed is gone after the next restart. If you change what a slot is for, such as from camera to game, it asks for a new source. An HDR camera is shown in SDR in a slot.
 
+### Set up OBS from gleem.gg
+
+Open **Tools → Gleem Settings** and click **Turn on** under **Set up OBS from gleem.gg**. The plugin asks for one more permission (`obs:control`), so approve it once on gleem.gg. While OBS runs, you can then add an overlay to OBS in the Overlay Editor and choose what each slot shows: a source you have, or a new camera, game or screen.
+
+- The plugin asks gleem.gg for what to do; nothing connects to your computer. It knows four commands: add an overlay as a scene, list devices, choose a slot's source, and make one. Nothing else in OBS can be changed this way.
+- The names of your scenes, sources, windows and devices are only sent while you have the editor open for this OBS. The dock says when it is.
+- While you stream or record, the editor asks before it changes what a slot shows.
+- On Linux, most systems ask for the screen or window on the computer itself.
+
 ### Overlays as one source
 
 1. Publish an overlay in the Overlay Editor on gleem.gg.
@@ -181,6 +190,7 @@ flatpak run --command=sh com.obsproject.Studio -c 'export XDG_CONFIG_HOME=/tmp/o
 | `src/scene-switcher.cpp` | Scene switching: decides with each answer, every 2 seconds while it is on. Also its settings, hotkeys and obs-websocket requests. |
 | `src/sidekick-controls.cpp` | Sends `POST /api/v1/irl/devices/{uuid}/commands` and `PUT …/bitrate` (scope `irl:write`) and reads the outcome from the device list. |
 | `src/gleem-dock.cpp`, `src/switching-dialog.cpp` | The dock and the scene switching settings. |
+| `src/remote-setup.cpp`, `src/capture-devices.cpp` | Setting up OBS from gleem.gg: polls `POST /api/v1/obs/sync` every 10 seconds, every second while the editor is open, and runs the commands in its answer. Devices come from the lists in OBS's own source properties. |
 | `src/scene-menu.cpp`, `src/settings-dialog.cpp` | **Add Gleem Scene…** in OBS's scene list, and the settings window. |
 | `src/log-redact.cpp` | Wraps OBS's log handler and redacts play tickets and overlay addresses. FFmpeg's own messages that bypass OBS's log, written straight to stderr, are not covered. |
 

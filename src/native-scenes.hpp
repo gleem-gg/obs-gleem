@@ -40,11 +40,15 @@ struct SlotRow {
 	std::string name;
 	std::string kind;
 	std::string choice;
+	// The slot in the overlay.
+	std::string id;
 };
 
 struct SceneRow {
 	std::string uuid;
 	std::string name;
+	std::string overlay;
+	std::string layout;
 	bool linked = true;
 	// Nothing came from gleem.gg yet.
 	bool waiting = false;
@@ -52,6 +56,9 @@ struct SceneRow {
 	std::string error;
 	std::vector<SlotRow> slots;
 };
+
+// Whether a scene collection is open right now; else nothing may be changed.
+bool ready();
 
 void start();
 void stop();

@@ -160,6 +160,16 @@ public:
 	HttpResponse control_device(const std::string &uuid, const std::string &method, const std::string &action,
 				    const std::string &body);
 
+	// Whether the Overlay Editor on gleem.gg may set up this OBS. Turned on
+	// like the controls, with the obs:control scope.
+	bool setup() const;
+	bool set_setup(bool on);
+	// Approved, but gleem.gg did not grant it.
+	bool setup_refused() const;
+	// A request below /api/v1/obs. Blocks, until `cancel`.
+	HttpResponse setup_request(const std::string &method, const std::string &path, const std::string &body,
+				   const std::atomic<bool> *cancel);
+
 	// Goes up when someone signs in or out, so sources try again at once.
 	uint64_t sign_in_count() const;
 
@@ -218,6 +228,10 @@ private:
 	bool controls_ = false;
 	// Ask for the controls' scope with the next sign-in.
 	bool want_controls_ = false;
+	// The same for setting up OBS from gleem.gg.
+	bool setup_ = false;
+	bool want_setup_ = false;
+	bool setup_refused_ = false;
 	std::mutex save_mutex_;
 
 	// Serialises refreshes: the refresh token rotates on every use.

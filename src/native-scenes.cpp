@@ -546,6 +546,11 @@ void on_frontend_event(enum obs_frontend_event event, void *)
 
 namespace native_scenes {
 
+bool ready()
+{
+	return running;
+}
+
 void start()
 {
 	obs_frontend_add_event_callback(on_frontend_event, nullptr);
@@ -597,6 +602,8 @@ std::vector<SceneRow> list()
 		row.uuid = uuid;
 		row.name = obs_source_get_name(source);
 		row.linked = link && obs_data_get_bool(link, "linked");
+		row.overlay = feed->overlay();
+		row.layout = feed->layout();
 		row.waiting = feed->waiting() && !feed->scene();
 		row.result = feed->result(row.error);
 		if (link) {
@@ -610,7 +617,8 @@ std::vector<SceneRow> list()
 				row.slots.push_back({obs_source_get_uuid(slot),
 						     obs_data_get_string(settings, "slot_name"),
 						     obs_data_get_string(settings, "slot"),
-						     obs_data_get_string(settings, "source_uuid")});
+						     obs_data_get_string(settings, "source_uuid"),
+						     obs_data_get_string(settings, "slot_id")});
 			}
 		}
 		rows.push_back(std::move(row));

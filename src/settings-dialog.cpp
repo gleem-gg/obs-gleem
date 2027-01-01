@@ -20,6 +20,7 @@
 
 #include "gleem-account.hpp"
 #include "native-dialog.hpp"
+#include "remote-setup.hpp"
 #include "scene-switcher.hpp"
 #include "sign-in-dialog.hpp"
 #include "switching-dialog.hpp"
@@ -58,6 +59,7 @@ public:
 		auto *scenes = section(root, "Gleem.Native.Title", scenes_button_);
 		scenes->setText(text("Gleem.Settings.Scenes"));
 		scenes_button_->setText(text("Gleem.Settings.Open"));
+		setup_ = section(root, "Gleem.Setup.Title", setup_button_);
 		switching_ = section(root, "Gleem.Switching.Title", switching_button_);
 		switching_button_->setText(text("Gleem.Switching.Settings"));
 		root->addStretch();
@@ -72,6 +74,18 @@ public:
 
 		connect(account_button_, &QPushButton::clicked, this, [] { SignInDialog::run(); });
 		connect(scenes_button_, &QPushButton::clicked, this, [] { show_native_dialog(); });
+		connect(setup_button_, &QPushButton::clicked, this, [this] {
+			GleemAccount &account = GleemAccount::instance();
+			if (account.setup()) {
+				RemoteSetup::instance().turn_off();
+			} else if (!account.set_setup(true)) {
+				// Approving it on gleem.gg turns it on.
+				SignInDialog::run(account.signed_in());
+			} else {
+				RemoteSetup::instance().wake();
+			}
+			refresh();
+		});
 		connect(switching_button_, &QPushButton::clicked, this, [] { SwitchingDialog::run(); });
 		connect(close, &QPushButton::clicked, this, &QDialog::reject);
 
@@ -113,12 +127,39 @@ private:
 			account_->setText(text("Gleem.Account.SignedOut"));
 			account_button_->setText(text("Gleem.SignIn.Button"));
 		}
+		setup_button_->setVisible(mode != AuthMode::Environment);
+		setup_button_->setText(text(account.setup() ? "Gleem.Setup.TurnOff" : "Gleem.Setup.TurnOn"));
+		setup_->setText(text(setup_status()));
 		switching_->setText(text(SceneSwitcher::instance().status().settings.enabled
 						 ? "Gleem.Settings.SwitchingOn"
 						 : "Gleem.Switching.Status.Off"));
 	}
 
+	static const char *setup_status()
+	{
+		GleemAccount &account = GleemAccount::instance();
+		if (account.mode() == AuthMode::Environment)
+			return "Gleem.Setup.Rental";
+		if (account.setup_refused())
+			return "Gleem.Setup.Refused";
+		if (RemoteSetup::instance().editor_open())
+			return "Gleem.Setup.EditorOpen";
+		switch (RemoteSetup::instance().state()) {
+		case RemoteSetup::State::Off:
+			break;
+		case RemoteSetup::State::Connecting:
+			return "Gleem.Setup.Connecting";
+		case RemoteSetup::State::Connected:
+			return "Gleem.Setup.Connected";
+		case RemoteSetup::State::Failed:
+			return "Gleem.Setup.Failed";
+		}
+		return "Gleem.Setup.Off";
+	}
+
 	QLabel *account_;
+	QLabel *setup_;
+	QPushButton *setup_button_;
 	QLabel *switching_;
 	QPushButton *account_button_;
 	QPushButton *scenes_button_;

@@ -90,6 +90,7 @@ private:
 	void watch(Watch watch);
 
 	QLabel *account_;
+	QLabel *editor_;
 	QPushButton *account_button_;
 
 	QLabel *switching_;

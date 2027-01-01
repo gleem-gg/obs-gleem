@@ -112,6 +112,10 @@ public:
 	void remove_viewer();
 	void check_now();
 
+	// While someone has the Overlay Editor open for this OBS, changes come
+	// soon, also to scenes that are not shown.
+	static void set_being_edited(bool edited);
+
 	// Called, from a feed's thread, when any feed has news.
 	static void set_changed_callback(std::function<void()> callback);
 

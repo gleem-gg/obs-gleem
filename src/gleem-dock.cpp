@@ -20,6 +20,7 @@
 
 #include "gleem-account.hpp"
 #include "native-dialog.hpp"
+#include "remote-setup.hpp"
 #include "scene-switcher.hpp"
 #include "sign-in-dialog.hpp"
 #include "switching-dialog.hpp"
@@ -358,6 +359,8 @@ GleemDock::GleemDock(QWidget *parent) : QWidget(parent)
 	auto *scenes = new QPushButton(text("Gleem.Native.Open"), body);
 	layout->addWidget(scenes);
 	connect(scenes, &QPushButton::clicked, this, [] { show_native_dialog(); });
+	editor_ = label(body);
+	layout->addWidget(editor_);
 
 	auto *devices = new QGroupBox(text("Gleem.Dock.Sidekicks"), body);
 	list_ = new QVBoxLayout(devices);
@@ -445,6 +448,8 @@ void GleemDock::watch(Watch watch)
 void GleemDock::refresh()
 {
 	refresh_account();
+	// Nobody should be surprised by what changes in OBS.
+	set_note(editor_, RemoteSetup::instance().editor_open() ? text("Gleem.Setup.EditorOpen") : QString(), green);
 	refresh_devices();
 	refresh_controls_button();
 	refresh_switching();

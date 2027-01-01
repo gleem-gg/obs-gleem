@@ -40,6 +40,8 @@ constexpr const char *scope = "irl:read overlays:read";
 constexpr const char *fallback_scope = "irl:read";
 // Only asked for once someone turns the controls on.
 constexpr const char *controls_scope = "irl:write";
+// Only asked for once someone lets the Overlay Editor set up this OBS.
+constexpr const char *setup_scope = "obs:control";
 constexpr const char *device_grant = "urn:ietf:params:oauth:grant-type:device_code";
 constexpr auto poll_interval = std::chrono::seconds(5);
 // The fastest gleem.gg asks to be polled.
@@ -236,6 +238,7 @@ void GleemAccount::load_tokens()
 	account_name_ = obs_data_get_string(data, "account_name");
 	scopes_ = obs_data_get_string(data, "scope");
 	controls_ = obs_data_get_bool(data, "controls");
+	setup_ = obs_data_get_bool(data, "setup");
 }
 
 void GleemAccount::save_tokens()
@@ -251,6 +254,7 @@ void GleemAccount::save_tokens()
 		obs_data_set_string(data, "account_name", account_name_.c_str());
 		obs_data_set_string(data, "scope", scopes_.c_str());
 		obs_data_set_bool(data, "controls", controls_);
+		obs_data_set_bool(data, "setup", setup_);
 	}
 
 	char *dir = obs_module_config_path("");
@@ -281,6 +285,9 @@ void GleemAccount::clear_tokens()
 		scopes_.clear();
 		controls_ = false;
 		want_controls_ = false;
+		setup_ = false;
+		want_setup_ = false;
+		setup_refused_ = false;
 		devices_.clear();
 		devices_loaded_ = false;
 		last_poll_.reset();
@@ -480,6 +487,7 @@ void GleemAccount::finish_sign_in()
 	{
 		std::lock_guard lock(mutex_);
 		want_controls_ = false;
+		want_setup_ = false;
 		if (sign_in_.phase == SignInState::Phase::Waiting) {
 			// Two, as the first may be told to slow down.
 			sign_in_polls_left_ = 2;
@@ -515,14 +523,20 @@ void GleemAccount::sign_in_loop(uint64_t generation)
 	};
 	// Approving again keeps what was approved before.
 	bool want_controls;
+	bool want_setup;
 	std::string scopes;
 	{
 		std::lock_guard lock(mutex_);
 		want_controls = want_controls_;
-		scopes = merge_scopes(scope, scopes_ + " " + (want_controls ? controls_scope : ""));
+		want_setup = want_setup_;
+		scopes = merge_scopes(scope, scopes_ + " " + (want_controls ? controls_scope : "") + " " +
+						     (want_setup ? setup_scope : ""));
 	}
 	HttpResponse start = request_code(scopes.c_str());
-	for (const std::string &fewer : {merge_scopes(scopes, "", "overlays:read"), std::string(fallback_scope)}) {
+	// A gleem.gg that does not know one of them yet refuses them all.
+	const std::string without_setup = merge_scopes(scopes, "", setup_scope);
+	for (const std::string &fewer :
+	     {without_setup, merge_scopes(without_setup, "", "overlays:read"), std::string(fallback_scope)}) {
 		if (start.status != 400 || oauth_error(start) != "invalid_scope" || fewer == scopes)
 			continue;
 		scopes = fewer;
@@ -598,6 +612,12 @@ void GleemAccount::sign_in_loop(uint64_t generation)
 					std::lock_guard lock(mutex_);
 					controls_ = true;
 					want_controls_ = false;
+				}
+				if (want_setup) {
+					std::lock_guard lock(mutex_);
+					setup_ = has_scope(scopes_, setup_scope);
+					setup_refused_ = !setup_;
+					want_setup_ = false;
 				}
 				save_tokens();
 			}
@@ -978,6 +998,51 @@ HttpResponse GleemAccount::control_device(const std::string &uuid, const std::st
 			std::lock_guard lock(mutex_);
 			scopes_ = merge_scopes(scopes_, "", controls_scope);
 			controls_ = false;
+		}
+		save_tokens();
+	}
+	return response;
+}
+
+bool GleemAccount::setup() const
+{
+	std::lock_guard lock(mutex_);
+	return env_token_.empty() && setup_ && has_scope(scopes_, setup_scope);
+}
+
+bool GleemAccount::setup_refused() const
+{
+	std::lock_guard lock(mutex_);
+	return setup_refused_;
+}
+
+bool GleemAccount::set_setup(bool on)
+{
+	{
+		std::lock_guard lock(mutex_);
+		if (!env_token_.empty())
+			return false;
+		setup_refused_ = false;
+		if (on && (refresh_token_.empty() || !has_scope(scopes_, setup_scope))) {
+			want_setup_ = true;
+			return false;
+		}
+		setup_ = on;
+	}
+	save_tokens();
+	return true;
+}
+
+HttpResponse GleemAccount::setup_request(const std::string &method, const std::string &path, const std::string &body,
+					 const std::atomic<bool> *cancel)
+{
+	HttpResponse response = api_request(method, "/api/v1/obs" + path, body, cancel);
+	if (fetch_result(response) == FetchResult::MissingScope) {
+		// Taken back on gleem.gg: turning it on asks again.
+		{
+			std::lock_guard lock(mutex_);
+			scopes_ = merge_scopes(scopes_, "", setup_scope);
+			setup_ = false;
 		}
 		save_tokens();
 	}

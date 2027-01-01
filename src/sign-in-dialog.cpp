@@ -19,6 +19,7 @@
 #include "sign-in-dialog.hpp"
 
 #include "gleem-account.hpp"
+#include "remote-setup.hpp"
 #include "source-common.hpp"
 
 #include <obs-frontend-api.h>
@@ -202,6 +203,8 @@ void SignInDialog::poll()
 		break;
 	case SignInState::Phase::Done:
 		timer_->stop();
+		// It may have allowed that just now.
+		RemoteSetup::instance().wake();
 		accept();
 		break;
 	case SignInState::Phase::Failed:

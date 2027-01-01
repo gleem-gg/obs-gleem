@@ -19,56 +19,67 @@
 #pragma once
 
 #include "irl-device.hpp"
+#include "river-view.hpp"
 #include "sidekick-controls.hpp"
 
-#include <QPointer>
 #include <QWidget>
 
+#include <chrono>
+#include <cstdint>
+#include <deque>
 #include <map>
 #include <string>
+#include <vector>
 
+class DeviceButton;
+class IconButton;
+class QBoxLayout;
+class QDoubleSpinBox;
+class QGridLayout;
 class QLabel;
-class QMessageBox;
 class QPushButton;
-class QSpinBox;
+class QScrollArea;
 class QTimer;
-class QVBoxLayout;
+class SceneTile;
+class StatusLine;
+struct DevicePoll;
+struct SwitchStatus;
 
-// One IRL Sidekick in the dock.
-class SidekickPanel : public QWidget {
+// Signs in from within the dock: the same device flow as the dialog's.
+class SignInPage : public QWidget {
 	Q_OBJECT
 
 public:
-	explicit SidekickPanel(QWidget *parent = nullptr);
+	explicit SignInPage(QWidget *parent = nullptr);
+	void refresh();
+	// Must not dictate the dock's width.
+	QSize minimumSizeHint() const override { return QSize(1, QWidget::minimumSizeHint().height()); }
 
-	// `current`: the values come from the latest answer, not an older one.
-	void show_device(const IrlDevice &device, bool current);
+protected:
+	void paintEvent(QPaintEvent *event) override;
+	void resizeEvent(QResizeEvent *event) override;
 
 private:
-	void show_controls(const IrlDevice &device);
-	void ask(Control control);
+	double spark_size() const;
+	void arrange_buttons();
+	void start();
 
-	IrlDevice device_;
-	QLabel *name_;
-	QLabel *health_;
-	QLabel *numbers_;
-	QLabel *links_;
-
-	QWidget *controls_;
-	QPushButton *start_;
-	QPushButton *stop_;
-	QPushButton *restart_;
-	QWidget *bitrate_;
-	QSpinBox *min_kbps_;
-	QSpinBox *max_kbps_;
-	QPushButton *apply_;
-	// Someone changed the numbers; do not overwrite them.
-	bool bitrate_edited_ = false;
-	QLabel *outcome_;
-	QPointer<QMessageBox> question_;
+	QLabel *title_;
+	QLabel *message_;
+	QLabel *code_;
+	QPushButton *primary_;
+	QPushButton *copy_;
+	QPushButton *cancel_;
+	QBoxLayout *buttons_;
+	// Started here, so the browser is opened from here, once.
+	bool open_browser_ = false;
 };
 
-// The account, scene switching, and how every IRL Sidekick is doing.
+/**
+ * One IRL Sidekick at a time, from its links to the scene it is shown in. Lies
+ * flat under the preview with everything side by side, and stacks up in a side
+ * column.
+ */
 class GleemDock : public QWidget {
 	Q_OBJECT
 
@@ -79,30 +90,98 @@ public:
 protected:
 	void showEvent(QShowEvent *event) override;
 	void hideEvent(QHideEvent *event) override;
+	void resizeEvent(QResizeEvent *event) override;
 
 private:
+	QWidget *create_head();
+	QWidget *create_switching();
+	void arrange();
+	void arrange_devices();
+
 	void refresh();
-	void refresh_account();
-	void refresh_switching();
-	void refresh_devices();
-	void refresh_controls_button();
+	void refresh_devices(const SwitchStatus &switching);
+	void refresh_head(const IrlDevice *device, bool current, const SwitchStatus &switching);
+	void refresh_river(const IrlDevice *device, bool current, const SwitchStatus &switching);
+	void refresh_switching(const SwitchStatus &switching);
+	void remember(const DevicePoll &poll);
+
+	// What the line above the river is for.
+	enum class Head { Status, Bitrate, Stop, Restart };
+	void show_head(Head head);
+	void toggle_controls();
+	void open_account_menu();
+
 	enum class Watch { None, Normal, Closely };
 	void watch(Watch watch);
 
+	SignInPage *sign_in_;
+	QScrollArea *scroll_;
+	QWidget *body_;
+	QGridLayout *grid_;
+	// Unset until the first layout.
+	int wide_ = -1;
+
+	QWidget *rail_;
+	QBoxLayout *rail_layout_;
+	QScrollArea *devices_scroll_;
+	QWidget *devices_;
+	QGridLayout *devices_grid_;
+	std::map<std::string, DeviceButton *> buttons_;
+	std::vector<std::string> order_;
+	int columns_ = 0;
 	QLabel *account_;
-	QPushButton *account_button_;
+	IconButton *account_button_;
 
-	QLabel *switching_;
-	QLabel *switching_note_;
-	QPushButton *pause_;
-	QPushButton *online_;
-	QPushButton *offline_;
-	QPushButton *settings_;
+	QWidget *head_;
+	Head head_mode_ = Head::Status;
+	QWidget *status_row_;
+	QLabel *rate_;
+	QLabel *rate_unit_;
+	StatusLine *status_;
+	StatusLine *detail_;
+	QPushButton *turn_on_;
+	QPushButton *start_;
+	QPushButton *bitrate_;
+	IconButton *restart_;
+	IconButton *stop_;
+	QWidget *bitrate_row_;
+	QBoxLayout *bitrate_layout_;
+	QLabel *lowest_;
+	QLabel *highest_;
+	QDoubleSpinBox *min_;
+	QDoubleSpinBox *max_;
+	QLabel *unit_;
+	QPushButton *apply_;
+	QWidget *question_row_;
+	StatusLine *question_;
+	StatusLine *consequence_;
+	QPushButton *yes_;
 
-	QLabel *message_;
-	QVBoxLayout *list_;
-	std::map<std::string, SidekickPanel *> panels_;
-	QPushButton *controls_button_;
+	RiverView *river_;
+
+	QWidget *switching_head_;
+	StatusLine *switching_;
+	IconButton *pause_;
+	QWidget *tiles_;
+	QBoxLayout *tiles_layout_;
+	SceneTile *online_;
+	SceneTile *offline_;
+	IconButton *tiles_pause_;
+	QWidget *setup_;
+	QLabel *setup_text_;
+	QBoxLayout *setup_layout_;
+
+	// The one shown; `picked_` once someone chose it.
+	IrlDevice device_;
+	bool picked_ = false;
+
+	struct Past {
+		std::chrono::steady_clock::time_point at;
+		double bps;
+	};
+	std::map<std::string, std::deque<Past>> history_;
+	std::chrono::steady_clock::time_point remembered_{};
+	uint64_t remembered_sign_in_ = 0;
 
 	QTimer *timer_;
 	Watch watching_ = Watch::None;

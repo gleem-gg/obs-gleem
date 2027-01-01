@@ -335,6 +335,10 @@ SwitchStatus SceneSwitcher::status() const
 		if (!poll)
 			status.last_error.clear();
 	}
+	if (unhealthy_at_ && status.health == StreamHealth::Unhealthy)
+		status.unhealthy_now_s = std::chrono::duration<double>(
+						 unhealthy_for_ + (std::chrono::steady_clock::now() - *unhealthy_at_))
+						 .count();
 	return status;
 }
 
@@ -354,6 +358,7 @@ void SceneSwitcher::apply(const SwitchSettings &settings)
 		if (settings.device_uuid != old.device_uuid) {
 			status_.marked_offline = false;
 			status_.health = StreamHealth::Unknown;
+			status_.device_uuid.clear();
 			followed_.clear();
 		}
 		forget_unhealthy_locked();
@@ -460,8 +465,10 @@ void SceneSwitcher::on_poll(const DevicePoll &poll)
 		const IrlStream *stream = device && device->stream ? &*device->stream : nullptr;
 		status_.health = health;
 		status_.last_error = poll.error;
-		if (answered)
+		if (answered) {
+			status_.device_uuid = device ? device->uuid : "";
 			status_.device_name = device ? device->name : "";
+		}
 		status_.rtt_ms = stream ? stream->rtt_ms : 0;
 		status_.rtt_too_high = health == StreamHealth::Unhealthy && stream && stream->healthy == true;
 		status_.bitrate_bps = stream ? stream->bitrate_bps : 0;

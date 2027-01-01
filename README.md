@@ -12,7 +12,7 @@ An OBS Studio plugin that brings your Gleem overlays and your IRL Sidekick into 
   - Without a connection to gleem.gg, OBS starts with the last version it had, minus the live content.
 - **Gleem Overlay source.** Shows a scene from the Overlay Editor, landscape or vertical, drawn by OBS's own Browser Source. What you publish on gleem.gg shows up by itself.
 - **Gleem IRL Sidekick source.** It behaves like a Media Source, and decoding is done by OBS's own Media Source. Audio filters, monitoring, the mixer and sync offset work as usual.
-- **Gleem dock.** Shows your account and, for every IRL Sidekick, whether its stream is healthy, with bitrate, RTT and each link.
+- **Gleem dock.** Shows your IRL Sidekick's stream on its way to your scene: each link as thick as its bitrate, the last two minutes, and the scene it ends up in. Fits under the preview as well as in a side column.
 - **Controls.** Start, stop or restart an IRL Sidekick's stream and change its bitrate from the dock, if you turn that on.
 - **Scene switching.** Shows an offline scene when your IRL Sidekick's stream drops and your online scene once it is back. Off until you set it up.
 - **Sign in with Gleem.** Uses the OAuth device flow: the plugin opens `gleem.gg/activate`, you approve, and that is all. Tokens refresh on their own.
@@ -76,7 +76,9 @@ The source's properties show its current status, such as "Waiting for the IRL Si
 
 ### Dock and scene switching
 
-Open the dock with **Docks → Gleem**. To switch scenes automatically, click **Settings…** in it, choose an online and an offline scene, and tick **Switch scenes automatically**.
+Open the dock with **Docks → Gleem**. Each link of the IRL Sidekick flows in from the left, as thick as its bitrate. Together they fill a river that shows the last two minutes, or the time since the stream started, now on the left, and leads to the scene it is shown in. A dropout in that time is a thin thread. A link that is down is crossed out, and one that loses more than 5 % is orange. The two minutes fill up while the dock is open. Problems show as a few words with a warning sign; hover or click them for the whole story.
+
+To switch scenes automatically, click **Choose scenes** in it, or later the sliders next to **Scene switching** (in a side column: the account icon, then **Scene switching settings…**), choose an online and an offline scene, and tick **Switch scenes automatically**.
 
 | Setting | What it does |
 | --- | --- |
@@ -89,7 +91,7 @@ Open the dock with **Docks → Gleem**. To switch scenes automatically, click **
 - The stream is unhealthy when gleem.gg says so: the IRL Sidekick is offline or not streaming, has no encoder or no working link, or its stream does not arrive at Gleem.
 - If gleem.gg cannot be reached, refuses the sign-in, or does not say how the stream is doing, the scene stays as it is.
 - The IRL Sidekick reports every 5 seconds and ingest every 10, so a drop takes 5 to 20 seconds to show up, plus the time you set.
-- **Online scene** and **Offline scene** in the dock switch by hand. Automatic switching goes on and switches again with the next change, so pause it first to stay on a scene.
+- The two scenes in the dock are buttons that switch by hand. Automatic switching goes on and switches again with the next change, so pause it first to stay on a scene.
 - **Settings → Hotkeys** in OBS has hotkeys to pause, resume, toggle, and switch to either scene.
 
 #### Controlling an IRL Sidekick
@@ -97,7 +99,7 @@ Open the dock with **Docks → Gleem**. To switch scenes automatically, click **
 Click **Turn on controls** in the dock. The plugin then asks for one more permission (`irl:write`), so approve it once more on gleem.gg. Without this, everything else keeps working and the plugin can only read.
 
 - **Start**, **Stop** and **Restart** act on the stream, not on the device. Stop and Restart ask first.
-- Below them is the bitrate window, the lowest and the highest bitrate in kbit/s. An IRL Sidekick that is offline gets it once it is back.
+- The button with two numbers is the bitrate window, the lowest and the highest bitrate in Mbit/s. An IRL Sidekick that is offline gets it once it is back.
 - The dock says whether it worked, failed, or the IRL Sidekick was offline. gleem.gg only confirms that it passed a command on, so the plugin watches what the IRL Sidekick reports next, which takes some seconds.
 
 Rented Gleem OBS machines have no controls, as their token can only read.
@@ -181,6 +183,7 @@ flatpak run --command=sh com.obsproject.Studio -c 'export XDG_CONFIG_HOME=/tmp/o
 | `src/scene-switcher.cpp` | Scene switching: decides with each answer, every 2 seconds while it is on. Also its settings, hotkeys and obs-websocket requests. |
 | `src/sidekick-controls.cpp` | Sends `POST /api/v1/irl/devices/{uuid}/commands` and `PUT …/bitrate` (scope `irl:write`) and reads the outcome from the device list. |
 | `src/gleem-dock.cpp`, `src/switching-dialog.cpp` | The dock and the scene switching settings. |
+| `src/river-view.cpp`, `src/dock-buttons.cpp` | What the dock draws itself: the stream's way to the scene, and its buttons. |
 | `src/scene-menu.cpp`, `src/settings-dialog.cpp` | **Add Gleem Scene…** in OBS's scene list, and the settings window. |
 | `src/log-redact.cpp` | Wraps OBS's log handler and redacts play tickets and overlay addresses. FFmpeg's own messages that bypass OBS's log, written straight to stderr, are not covered. |
 

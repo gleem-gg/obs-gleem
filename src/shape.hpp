@@ -50,8 +50,22 @@ public:
 };
 
 // A source's picture on its own, to be drawn with something else than OBS's
-// shaders. Null while it has none. Graphics thread.
-gs_texture_t *capture_source(obs_source_t *source, gs_texrender_t *&target);
+// shaders. Taken once per frame, however often it is shown in one.
+class Capture {
+public:
+	Capture() = default;
+	~Capture();
+	Capture(const Capture &) = delete;
+	Capture &operator=(const Capture &) = delete;
+
+	// Null while the source has no picture. Graphics thread.
+	gs_texture_t *of(obs_source_t *source);
+
+private:
+	gs_texrender_t *target_ = nullptr;
+	obs_source_t *taken_from_ = nullptr;
+	uint64_t taken_at_ = 0;
+};
 
 // Draws a texture in a shape. Graphics thread, with a ShapeEffect around.
 void draw_shape(const PageBlending &blending, gs_texture_t *texture, const Shape &shape);

@@ -80,27 +80,43 @@ ShapeEffect::~ShapeEffect()
 	obs_leave_graphics();
 }
 
-gs_texture_t *capture_source(obs_source_t *source, gs_texrender_t *&target)
+Capture::~Capture()
 {
+	obs_enter_graphics();
+	gs_texrender_destroy(target_);
+	obs_leave_graphics();
+}
+
+gs_texture_t *Capture::of(obs_source_t *source)
+{
+	const uint64_t now = obs_get_video_frame_time();
+	if (target_ && now == taken_at_ && source == taken_from_)
+		return gs_texrender_get_texture(target_);
 	const uint32_t width = obs_source_get_width(source);
 	const uint32_t height = obs_source_get_height(source);
 	if (!width || !height)
 		return nullptr;
-	if (!target)
-		target = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-	gs_texrender_reset(target);
-	if (!gs_texrender_begin(target, width, height))
+	if (!target_)
+		target_ = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	gs_texrender_reset(target_);
+	if (!gs_texrender_begin(target_, width, height))
 		return nullptr;
 	struct vec4 clear;
 	vec4_zero(&clear);
 	gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
 	gs_ortho(0.0f, static_cast<float>(width), 0.0f, static_cast<float>(height), -100.0f, 100.0f);
+	// As OBS starts out; sources set what they need.
+	const bool previous = gs_framebuffer_srgb_enabled();
+	gs_enable_framebuffer_srgb(false);
 	gs_blend_state_push();
 	gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 	obs_source_video_render(source);
 	gs_blend_state_pop();
-	gs_texrender_end(target);
-	return gs_texrender_get_texture(target);
+	gs_enable_framebuffer_srgb(previous);
+	gs_texrender_end(target_);
+	taken_from_ = source;
+	taken_at_ = now;
+	return gs_texrender_get_texture(target_);
 }
 
 void draw_shape(const PageBlending &blending, gs_texture_t *texture, const Shape &shape)

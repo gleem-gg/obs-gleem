@@ -81,7 +81,7 @@ struct Player {
 	obs_source_t *parent;
 	obs_source_t *child = nullptr;
 	std::unique_ptr<AudioForwarder> audio;
-	gs_texrender_t *copy = nullptr;
+	Capture picture;
 	// What it was made from, to keep it while that stays the same.
 	std::string made_from;
 
@@ -102,9 +102,6 @@ struct Player {
 		if (child)
 			obs_source_remove_active_child(parent, child);
 		obs_source_release(child);
-		obs_enter_graphics();
-		gs_texrender_destroy(copy);
-		obs_leave_graphics();
 	}
 	Player(const Player &) = delete;
 	Player &operator=(const Player &) = delete;
@@ -340,7 +337,7 @@ uint32_t get_height(void *data)
 // mixed as in a page.
 gs_texture_t *texture_of(const Item &item)
 {
-	return item.picture ? item.picture->texture() : capture_source(item.player->child, item.player->copy);
+	return item.picture ? item.picture->texture() : item.player->picture.of(item.player->child);
 }
 
 void draw(const PageBlending &blending, const Item &item, gs_texture_t *texture, float x, float y)
@@ -361,15 +358,18 @@ void draw(const PageBlending &blending, const Item &item, gs_texture_t *texture,
 	gs_matrix_pop();
 }
 
+void draw_items(const PageBlending &blending, const Content &content)
+{
+	for (const Item &item : content.items)
+		if (gs_texture_t *texture = texture_of(item))
+			draw(blending, item, texture, item.x, item.y);
+}
+
 // Several layers as one picture, made again only while something in it moves.
 gs_texture_t *compose(LayersSource *s, const std::shared_ptr<Content> &content)
 {
 	if (s->composed && s->composed_from.lock() == content && !content->live)
 		return gs_texrender_get_texture(s->composed);
-
-	std::vector<gs_texture_t *> textures;
-	for (const Item &item : content->items)
-		textures.push_back(texture_of(item));
 
 	if (!s->composed)
 		s->composed = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
@@ -379,15 +379,9 @@ gs_texture_t *compose(LayersSource *s, const std::shared_ptr<Content> &content)
 	struct vec4 clear;
 	vec4_zero(&clear);
 	gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
-	gs_ortho(0.0f, static_cast<float>(content->box_width), 0.0f, static_cast<float>(content->box_height), -100.0f,
-		 100.0f);
-	{
-		const PageBlending blending;
-		for (size_t i = 0; i < textures.size(); i++)
-			if (textures[i])
-				draw(blending, content->items[i], textures[i], content->items[i].x - content->left,
-				     content->items[i].y - content->top);
-	}
+	gs_ortho(content->left, content->left + static_cast<float>(content->box_width), content->top,
+		 content->top + static_cast<float>(content->box_height), -100.0f, 100.0f);
+	draw_items(PageBlending(), *content);
 	gs_texrender_end(s->composed);
 	s->composed_from = content;
 	return gs_texrender_get_texture(s->composed);
@@ -400,11 +394,16 @@ void video_render(void *data, gs_effect_t *)
 	if (!content || content->items.empty() || !content->box_width || !content->box_height)
 		return;
 
-	const Item &first = content->items.front();
-	const bool several = content->items.size() > 1;
-	gs_texture_t *texture = several ? compose(s, content) : texture_of(first);
-	if (texture)
-		draw(PageBlending(), several ? Item() : first, texture, content->left, content->top);
+	const PageBlending blending;
+	// Mixed in one go they look right also where OBS mixes differently, and
+	// still pictures only have to be mixed once. Anything else goes straight
+	// to the canvas.
+	if (content->items.size() > 1 && (blending.linear() || !content->live)) {
+		if (gs_texture_t *texture = compose(s, content))
+			draw(blending, Item(), texture, content->left, content->top);
+		return;
+	}
+	draw_items(blending, *content);
 }
 
 void enum_active_sources(void *data, obs_source_enum_proc_t callback, void *param)

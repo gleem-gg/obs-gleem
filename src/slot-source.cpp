@@ -53,7 +53,7 @@ struct SlotSource {
 	// The chosen source contains this slot: no use in trying again.
 	bool refused = false;
 
-	gs_texrender_t *picture = nullptr;
+	Capture picture;
 	ShapeEffect effect;
 
 	OBSSourceAutoRelease get_child()
@@ -169,10 +169,6 @@ void destroy(void *data)
 {
 	auto *s = static_cast<SlotSource *>(data);
 	s->show(nullptr);
-
-	obs_enter_graphics();
-	gs_texrender_destroy(s->picture);
-	obs_leave_graphics();
 	delete s;
 }
 
@@ -230,7 +226,7 @@ void video_render(void *data, gs_effect_t *)
 		look = s->look;
 	}
 	OBSSourceAutoRelease child = s->get_child();
-	gs_texture_t *texture = child ? capture_source(child, s->picture) : nullptr;
+	gs_texture_t *texture = child ? s->picture.of(child) : nullptr;
 	if (texture)
 		draw_shape(PageBlending(), texture, look);
 }

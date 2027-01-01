@@ -62,6 +62,8 @@ target_sources(
     src/obs-websocket-api.h
     src/scene-switcher.cpp
     src/scene-switcher.hpp
+    src/sidekick-controls.cpp
+    src/sidekick-controls.hpp
     src/switching-dialog.cpp
     src/switching-dialog.hpp
     src/gleem-http.cpp

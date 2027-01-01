@@ -93,6 +93,10 @@ HttpResponse http_request(const std::string &method, const std::string &url, con
 		curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
 		curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
 	} else if (method != "GET") {
+		if (!body.empty()) {
+			curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+			curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
+		}
 		curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
 	}
 

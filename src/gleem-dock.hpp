@@ -18,15 +18,19 @@
 
 #pragma once
 
+#include "irl-device.hpp"
+#include "sidekick-controls.hpp"
+
 #include <QPointer>
 #include <QWidget>
 
 #include <map>
 #include <string>
 
-struct IrlDevice;
 class QLabel;
+class QMessageBox;
 class QPushButton;
+class QSpinBox;
 class QTimer;
 class QVBoxLayout;
 
@@ -41,10 +45,27 @@ public:
 	void show_device(const IrlDevice &device, bool current);
 
 private:
+	void show_controls(const IrlDevice &device);
+	void ask(Control control);
+
+	IrlDevice device_;
 	QLabel *name_;
 	QLabel *health_;
 	QLabel *numbers_;
 	QLabel *links_;
+
+	QWidget *controls_;
+	QPushButton *start_;
+	QPushButton *stop_;
+	QPushButton *restart_;
+	QWidget *bitrate_;
+	QSpinBox *min_kbps_;
+	QSpinBox *max_kbps_;
+	QPushButton *apply_;
+	// Someone changed the numbers; do not overwrite them.
+	bool bitrate_edited_ = false;
+	QLabel *outcome_;
+	QPointer<QMessageBox> question_;
 };
 
 // The account, scene switching, and how every IRL Sidekick is doing.
@@ -64,7 +85,9 @@ private:
 	void refresh_account();
 	void refresh_switching();
 	void refresh_devices();
-	void watch(bool on);
+	void refresh_controls_button();
+	enum class Watch { None, Normal, Closely };
+	void watch(Watch watch);
 
 	QLabel *account_;
 	QPushButton *account_button_;
@@ -79,9 +102,10 @@ private:
 	QLabel *message_;
 	QVBoxLayout *list_;
 	std::map<std::string, SidekickPanel *> panels_;
+	QPushButton *controls_button_;
 
 	QTimer *timer_;
-	bool watching_ = false;
+	Watch watching_ = Watch::None;
 };
 
 // Adds the dock to OBS, which owns it from then on.

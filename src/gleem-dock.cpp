@@ -31,8 +31,11 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
+#include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -118,6 +121,49 @@ Health health_of(const IrlDevice &device)
 	return {"Gleem.Health.NotArriving", red};
 }
 
+// What became of a command, and how to show it.
+struct Outcome {
+	QString text;
+	const char *color;
+};
+
+Outcome outcome_of(const ControlState &state)
+{
+	using Phase = ControlState::Phase;
+	const QString error = QString::fromStdString(state.error);
+	switch (state.phase) {
+	case Phase::Sending:
+		return {text("Gleem.Control.Sending"), nullptr};
+	case Phase::Waiting:
+		return {text("Gleem.Control.Waiting"), nullptr};
+	case Phase::Worked:
+		switch (state.control) {
+		case Control::Start:
+			return {text("Gleem.Control.Started"), green};
+		case Control::Stop:
+			return {text("Gleem.Control.Stopped"), green};
+		case Control::Restart:
+			return {text("Gleem.Control.Restarted"), green};
+		case Control::Bitrate:
+			return {text("Gleem.Control.BitrateSet"), green};
+		}
+		break;
+	case Phase::Later:
+		return {text("Gleem.Control.BitrateLater"), orange};
+	case Phase::DeviceOffline:
+		return {text("Gleem.Control.DeviceOffline"), red};
+	case Phase::MissingScope:
+		return {text("Gleem.Control.MissingScope"), red};
+	case Phase::NoReply:
+		return {text("Gleem.Control.NoReply").arg(error), orange};
+	case Phase::NotConfirmed:
+		return {text("Gleem.Control.NotConfirmed"), orange};
+	case Phase::Failed:
+		break;
+	}
+	return {error.isEmpty() ? text("Gleem.Control.Failed") : text("Gleem.Control.FailedWith").arg(error), red};
+}
+
 } // namespace
 
 SidekickPanel::SidekickPanel(QWidget *parent) : QWidget(parent)
@@ -137,10 +183,120 @@ SidekickPanel::SidekickPanel(QWidget *parent) : QWidget(parent)
 	layout->addWidget(health_);
 	layout->addWidget(numbers_);
 	layout->addWidget(links_);
+
+	controls_ = new QWidget(this);
+	start_ = new QPushButton(text("Gleem.Control.Start"), controls_);
+	stop_ = new QPushButton(text("Gleem.Control.Stop"), controls_);
+	restart_ = new QPushButton(text("Gleem.Control.Restart"), controls_);
+	auto *buttons = new QHBoxLayout();
+	buttons->addWidget(start_);
+	buttons->addWidget(stop_);
+	buttons->addWidget(restart_);
+
+	bitrate_ = new QWidget(controls_);
+	auto spin = [this](const char *tip) {
+		auto *spin = new QSpinBox(bitrate_);
+		// The limits gleem.gg sets.
+		spin->setRange(500, 50000);
+		spin->setSingleStep(500);
+		spin->setToolTip(text(tip));
+		connect(spin, &QSpinBox::valueChanged, this, [this] {
+			bitrate_edited_ = true;
+			show_controls(device_);
+		});
+		return spin;
+	};
+	min_kbps_ = spin("Gleem.Control.MinBitrate");
+	max_kbps_ = spin("Gleem.Control.MaxBitrate");
+	apply_ = new QPushButton(text("Gleem.Control.Apply"), bitrate_);
+	auto *numbers = new QHBoxLayout();
+	numbers->addWidget(min_kbps_, 1);
+	numbers->addWidget(new QLabel("–", bitrate_));
+	numbers->addWidget(max_kbps_, 1);
+	numbers->addWidget(apply_);
+	auto *bitrate_layout = new QVBoxLayout(bitrate_);
+	bitrate_layout->setContentsMargins(0, 0, 0, 0);
+	auto *bitrate_label = label(bitrate_);
+	bitrate_label->setText(text("Gleem.Control.Bitrate"));
+	bitrate_layout->addWidget(bitrate_label);
+	bitrate_layout->addLayout(numbers);
+
+	auto *controls_layout = new QVBoxLayout(controls_);
+	controls_layout->setContentsMargins(0, 4, 0, 0);
+	controls_layout->addLayout(buttons);
+	controls_layout->addWidget(bitrate_);
+	layout->addWidget(controls_);
+	outcome_ = label(this);
+	outcome_->hide();
+	layout->addWidget(outcome_);
+
+	connect(start_, &QPushButton::clicked, this,
+		[this] { SidekickControls::instance().run(device_, Control::Start); });
+	connect(stop_, &QPushButton::clicked, this, [this] { ask(Control::Stop); });
+	connect(restart_, &QPushButton::clicked, this, [this] { ask(Control::Restart); });
+	connect(apply_, &QPushButton::clicked, this, [this] {
+		SidekickControls::instance().run(device_, Control::Bitrate, min_kbps_->value(), max_kbps_->value());
+	});
+}
+
+void SidekickPanel::ask(Control control)
+{
+	if (question_)
+		question_->close();
+
+	const bool stop = control == Control::Stop;
+	question_ = new QMessageBox(QMessageBox::Question, text(stop ? "Gleem.Control.Stop" : "Gleem.Control.Restart"),
+				    text(stop ? "Gleem.Control.AskStop" : "Gleem.Control.AskRestart")
+					    .arg(QString::fromStdString(device_.name)),
+				    QMessageBox::Cancel, static_cast<QWidget *>(obs_frontend_get_main_window()));
+	question_->setTextFormat(Qt::PlainText);
+	question_->setAttribute(Qt::WA_DeleteOnClose);
+	// Non-modal for the same reason as the sign-in dialog.
+	question_->setWindowModality(Qt::NonModal);
+	QPushButton *yes = question_->addButton(text(stop ? "Gleem.Control.Stop" : "Gleem.Control.Restart"),
+						QMessageBox::AcceptRole);
+	question_->setDefaultButton(QMessageBox::Cancel);
+	connect(yes, &QPushButton::clicked, this,
+		[this, control] { SidekickControls::instance().run(device_, control); });
+	question_->show();
+}
+
+void SidekickPanel::show_controls(const IrlDevice &device)
+{
+	SidekickControls &controls = SidekickControls::instance();
+	const std::optional<ControlState> state = controls.state(device.uuid);
+	// Stays when the controls go away, as it may say why.
+	const Outcome outcome = state ? outcome_of(*state) : Outcome{QString(), nullptr};
+	set_note(outcome_, outcome.text, outcome.color);
+
+	const bool shown = GleemAccount::instance().controls();
+	controls_->setVisible(shown);
+	if (!shown)
+		return;
+
+	const bool free = !controls.sending() && !(state && state->busy());
+	const bool failed = device.stream && device.stream->state == "error";
+	start_->setEnabled(free && device.online && (!device.stream || failed));
+	stop_->setEnabled(free && device.online && device.stream);
+	restart_->setEnabled(free && device.online && device.stream);
+
+	bitrate_->setVisible(device.max_kbps > 0);
+	const bool same = min_kbps_->value() == device.min_kbps && max_kbps_->value() == device.max_kbps;
+	if (same)
+		bitrate_edited_ = false;
+	if (!bitrate_edited_ && !same) {
+		const QSignalBlocker block_min(min_kbps_);
+		const QSignalBlocker block_max(max_kbps_);
+		min_kbps_->setValue(device.min_kbps);
+		max_kbps_->setValue(device.max_kbps);
+	}
+	apply_->setEnabled(free && bitrate_edited_ && min_kbps_->value() <= max_kbps_->value());
 }
 
 void SidekickPanel::show_device(const IrlDevice &device, bool current)
 {
+	device_ = device;
+	show_controls(device);
 	name_->setText(QString::fromStdString(device.name));
 
 	const Health health = health_of(device);
@@ -201,6 +357,8 @@ GleemDock::GleemDock(QWidget *parent) : QWidget(parent)
 	list_ = new QVBoxLayout(devices);
 	message_ = label(devices);
 	list_->addWidget(message_);
+	controls_button_ = new QPushButton(devices);
+	list_->addWidget(controls_button_);
 	layout->addWidget(devices);
 
 	auto *switching = new QGroupBox(text("Gleem.Switching.Title"), body);
@@ -225,6 +383,13 @@ GleemDock::GleemDock(QWidget *parent) : QWidget(parent)
 	layout->addStretch();
 
 	connect(account_button_, &QPushButton::clicked, this, [] { SignInDialog::run(); });
+	connect(controls_button_, &QPushButton::clicked, this, [this] {
+		GleemAccount &account = GleemAccount::instance();
+		// Without the scope for it, approving once more turns them on.
+		if (!account.set_controls(!account.controls()))
+			SignInDialog::run(true);
+		refresh();
+	});
 	connect(pause_, &QPushButton::clicked, this, [this] {
 		SceneSwitcher::instance().toggle_pause();
 		refresh();
@@ -241,13 +406,13 @@ GleemDock::GleemDock(QWidget *parent) : QWidget(parent)
 
 GleemDock::~GleemDock()
 {
-	watch(false);
+	watch(Watch::None);
 }
 
 void GleemDock::showEvent(QShowEvent *event)
 {
 	QWidget::showEvent(event);
-	watch(true);
+	watch(Watch::Normal);
 	refresh();
 	timer_->start();
 }
@@ -256,26 +421,39 @@ void GleemDock::hideEvent(QHideEvent *event)
 {
 	QWidget::hideEvent(event);
 	timer_->stop();
-	watch(false);
+	watch(Watch::None);
 }
 
 // The devices are only asked for while someone looks at them.
-void GleemDock::watch(bool on)
+void GleemDock::watch(Watch watch)
 {
-	if (watching_ == on)
+	if (watching_ == watch)
 		return;
-	watching_ = on;
-	if (on)
-		GleemAccount::instance().watch();
-	else
-		GleemAccount::instance().unwatch();
+	if (watching_ != Watch::None)
+		GleemAccount::instance().unwatch(watching_ == Watch::Closely);
+	if (watch != Watch::None)
+		GleemAccount::instance().watch(watch == Watch::Closely);
+	watching_ = watch;
 }
 
 void GleemDock::refresh()
 {
 	refresh_account();
 	refresh_devices();
+	refresh_controls_button();
 	refresh_switching();
+	// See a command's effect soon.
+	if (watching_ != Watch::None)
+		watch(SidekickControls::instance().waiting() ? Watch::Closely : Watch::Normal);
+}
+
+// Only where there is something to control, and never on a rented machine,
+// whose token cannot.
+void GleemDock::refresh_controls_button()
+{
+	GleemAccount &account = GleemAccount::instance();
+	controls_button_->setVisible(account.mode() == AuthMode::OAuth && !panels_.empty());
+	controls_button_->setText(text(account.controls() ? "Gleem.Control.TurnOff" : "Gleem.Control.TurnOn"));
 }
 
 void GleemDock::refresh_account()

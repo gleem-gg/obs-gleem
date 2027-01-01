@@ -21,6 +21,7 @@
 #include "log-redact.hpp"
 #include "overlay-source.hpp"
 #include "scene-switcher.hpp"
+#include "sidekick-controls.hpp"
 #include "sidekick-source.hpp"
 #include "sign-in-dialog.hpp"
 #include "source-common.hpp"
@@ -71,6 +72,7 @@ void obs_module_unload(void)
 {
 	SceneSwitcher::instance().unload();
 	GleemAccount::instance().shutdown();
+	SidekickControls::instance().shutdown();
 	remove_log_redaction();
 	curl_global_cleanup();
 	obs_log(LOG_INFO, "unloaded");

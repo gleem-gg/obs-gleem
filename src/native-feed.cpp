@@ -27,10 +27,12 @@
 #include <util/platform.h>
 #include <util/util.hpp>
 
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -50,6 +52,7 @@ constexpr auto pending_patience = std::chrono::seconds(30);
 // gleem.gg only offers short videos; this is for when it does not.
 constexpr size_t max_video_bytes = 200u * 1024u * 1024u;
 constexpr long video_timeout_ms = 60000;
+constexpr auto video_retry = std::chrono::seconds(10);
 constexpr auto keep_unused = std::chrono::hours(24 * 7);
 
 std::mutex feeds_mutex;
@@ -247,7 +250,7 @@ void NativeFeed::save(const std::string &json)
 	QJsonObject data = parse(json);
 	QJsonArray layers;
 	// A page's address is a secret that must not be written down.
-	for (const QJsonValue &value : data[QLatin1String("layers")].toArray()) {
+	for (const QJsonValue value : data[QLatin1String("layers")].toArray()) {
 		QJsonObject layer = value.toObject();
 		for (const char *secret : {"url", "video_url", "audio_url"})
 			layer.remove(QLatin1String(secret));
@@ -271,6 +274,25 @@ void NativeFeed::load_saved()
 	take(json.Get(), pending, error);
 }
 
+// The browser behind Browser Sources starts with the first one. On macOS that
+// has to happen on the main thread, and a page here is made on a feed's.
+void NativeFeed::start_browser()
+{
+	static std::atomic<bool> asked{false};
+	static std::atomic<bool> started{false};
+	if (!asked.exchange(true)) {
+		obs_queue_task(
+			OBS_TASK_UI,
+			[](void *) {
+				obs_source_release(obs_source_create_private("browser_source", "Gleem", nullptr));
+				started = true;
+			},
+			nullptr, false);
+	}
+	while (!started && !stopping_)
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+}
+
 bool NativeFeed::download(NativeLayer &layer, std::string &error)
 {
 	if (!is_key(layer.key)) {
@@ -284,7 +306,7 @@ bool NativeFeed::download(NativeLayer &layer, std::string &error)
 	std::string png;
 	if (GleemAccount::instance().overlay_picture(overlay_, layer.key, png, error, &stopping_) != FetchResult::Ok)
 		return false;
-	if (png.compare(0, 8, "\x89PNG\r\n\x1a\n") != 0) {
+	if (QImage::fromData(QByteArray::fromStdString(png), "PNG").isNull()) {
 		error = "Unexpected answer from gleem.gg";
 		return false;
 	}
@@ -372,7 +394,7 @@ bool NativeFeed::take(const std::string &json, bool &pending, std::string &error
 
 	std::string addresses;
 	std::string signature = std::to_string(scene->width) + "x" + std::to_string(scene->height);
-	for (const QJsonValue &value : data[QLatin1String("layers")].toArray()) {
+	for (const QJsonValue value : data[QLatin1String("layers")].toArray()) {
 		const QJsonObject item = value.toObject();
 		const std::string type = text_of(item, "type");
 		NativeLayer layer;
@@ -430,6 +452,7 @@ bool NativeFeed::take(const std::string &json, bool &pending, std::string &error
 		if (scene_ && applied_ == signature + "\n" + addresses)
 			return true;
 	}
+	bool pages = false;
 	bool videos = false;
 	bool complete = true;
 	for (NativeLayer &layer : scene->layers) {
@@ -437,8 +460,11 @@ bool NativeFeed::take(const std::string &json, bool &pending, std::string &error
 			layer.file.clear();
 			complete = false;
 		}
+		pages = pages || (layer.type == NativeLayer::Type::Page && !layer.url.empty());
 		videos = videos || layer.type == NativeLayer::Type::Video;
 	}
+	if (pages)
+		start_browser();
 	if (stopping_)
 		return false;
 	// The first time the rest does not wait for a video or a picture that is
@@ -447,14 +473,39 @@ bool NativeFeed::take(const std::string &json, bool &pending, std::string &error
 		publish(std::make_shared<NativeScene>(*scene));
 	if (!complete)
 		return false;
-	if (videos) {
-		for (NativeLayer &layer : scene->layers)
-			if (layer.type == NativeLayer::Type::Video && !download_video(layer, error))
-				return false;
+	std::string without;
+	for (NativeLayer &layer : scene->layers) {
+		if (layer.type != NativeLayer::Type::Video)
+			continue;
+		// Not again at once, over the connection that streams.
+		Failure &failure = failures_[layer.key];
+		if (Clock::now() >= failure.retry_at && download_video(layer, error)) {
+			failures_.erase(layer.key);
+			continue;
+		}
+		if (stopping_)
+			return false;
+		if (Clock::now() >= failure.retry_at) {
+			failure.count++;
+			failure.retry_at = Clock::now() + std::min(video_retry * (1 << std::min(failure.count, 6)),
+								   std::chrono::seconds(600));
+			obs_log(LOG_WARNING, "Could not load a video of an overlay (attempt %d)", failure.count);
+		}
+		// A change waits for its videos, but not for one that never comes.
+		if (failure.count < 3) {
+			if (error.empty())
+				error = "Could not load a video of the overlay";
+			return false;
+		}
+		without += "\nwithout " + layer.key;
 	}
+	error.clear();
 	{
 		std::lock_guard lock(mutex_);
-		applied_ = signature + "\n" + addresses;
+		const std::string applied = signature + "\n" + addresses + without;
+		if (applied_ == applied)
+			return true;
+		applied_ = applied;
 	}
 	publish(scene);
 	return true;

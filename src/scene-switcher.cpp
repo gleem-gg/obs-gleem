@@ -72,12 +72,19 @@ std::string irl_control_config_path()
 
 const IrlDevice *find_device(const std::vector<IrlDevice> &devices, const std::string &uuid)
 {
-	if (uuid.empty())
-		return devices.empty() ? nullptr : &devices.front();
 	for (const IrlDevice &device : devices)
 		if (device.uuid == uuid)
 			return &device;
 	return nullptr;
+}
+
+// Without a choice: the first that streams, or else the first of all.
+const IrlDevice *pick_device(const std::vector<IrlDevice> &devices)
+{
+	for (const IrlDevice &device : devices)
+		if (device.stream)
+			return &device;
+	return devices.empty() ? nullptr : &devices.front();
 }
 
 StreamHealth judge(const IrlDevice &device, int max_rtt_ms)
@@ -347,6 +354,7 @@ void SceneSwitcher::apply(const SwitchSettings &settings)
 		if (settings.device_uuid != old.device_uuid) {
 			status_.marked_offline = false;
 			status_.health = StreamHealth::Unknown;
+			followed_.clear();
 		}
 		forget_unhealthy_locked();
 		update_watch_locked();
@@ -356,11 +364,16 @@ void SceneSwitcher::apply(const SwitchSettings &settings)
 
 void SceneSwitcher::set_paused(bool paused)
 {
+	OBSSourceAutoRelease current = obs_frontend_get_current_scene();
+	const bool on_offline_scene = current && settings().offline_scene == obs_source_get_name(current);
 	{
 		std::lock_guard lock(mutex_);
 		if (!status_.settings.enabled || status_.paused == paused)
 			return;
 		status_.paused = paused;
+		// Whoever left the offline scene meanwhile wants to be where they are.
+		if (!paused && !on_offline_scene)
+			status_.marked_offline = false;
 		forget_unhealthy_locked();
 		update_watch_locked();
 	}
@@ -430,7 +443,18 @@ void SceneSwitcher::on_poll(const DevicePoll &poll)
 			return;
 
 		const bool answered = poll.result == FetchResult::Ok;
-		const IrlDevice *device = answered ? find_device(poll.devices, status_.settings.device_uuid) : nullptr;
+		const std::string &chosen = status_.settings.device_uuid;
+		const IrlDevice *device = nullptr;
+		if (answered) {
+			if (!chosen.empty() || !followed_.empty())
+				device = find_device(poll.devices, chosen.empty() ? followed_ : chosen);
+			else
+				device = pick_device(poll.devices);
+			// The one that streams stays the one: another device on the
+			// account says nothing about this stream.
+			if (chosen.empty() && device && device->stream)
+				followed_ = device->uuid;
+		}
 		const StreamHealth health = device ? judge(*device, status_.settings.max_rtt_ms)
 						   : StreamHealth::Unknown;
 		const IrlStream *stream = device && device->stream ? &*device->stream : nullptr;

@@ -26,10 +26,13 @@
 #include <obs-module.h>
 #include <plugin-support.h>
 
+#include <QTimer>
+
 #include <algorithm>
 #include <cstring>
 #include <map>
 #include <memory>
+#include <set>
 
 namespace {
 
@@ -39,6 +42,7 @@ constexpr const char *link_key = "gleem";
 constexpr const char *orphan_key = "gleem_orphan";
 
 bool running = false;
+QTimer *timer = nullptr;
 std::map<std::string, std::shared_ptr<NativeFeed>> feeds; // by scene uuid
 std::function<void()> changed;
 
@@ -79,6 +83,28 @@ struct Placed {
 	// In a group the user made, whose layout is theirs.
 	bool grouped = false;
 };
+
+// On the first pass what is in the scene itself, on the second what its slots
+// show.
+template<typename Look> bool hear_item(obs_scene_t *, obs_sceneitem_t *item, void *param)
+{
+	auto *l = static_cast<Look *>(param);
+	obs_source_t *source = obs_sceneitem_get_source(item);
+	if (!obs_sceneitem_visible(item)) {
+		return true;
+	} else if (obs_sceneitem_is_group(item)) {
+		obs_sceneitem_group_enum_items(item, hear_item<Look>, param);
+	} else if (!is_a(source, slot_source_id)) {
+		if (!l->slots)
+			l->heard.insert(obs_source_get_uuid(source));
+	} else if (l->slots) {
+		const std::string shown = slot_shown(source);
+		const bool first = shown.empty() || l->heard.insert(shown).second;
+		// The same slot can be in two scenes: heard if it is in one.
+		l->sound[source] = l->sound[source] || first;
+	}
+	return true;
+}
 
 template<typename Search> bool look_at_item(obs_scene_t *, obs_sceneitem_t *item, void *param)
 {
@@ -131,6 +157,44 @@ OBSDataAutoRelease slot_settings(const NativeLayer &slot, const std::string &ove
 	for (int i = 0; i < 4; i++)
 		obs_data_set_double(settings, ("corner_" + std::to_string(i)).c_str(), slot.corners[i]);
 	return settings;
+}
+
+// What an overlay is made of in OBS, back to front: a slot, and one source for
+// everything between two slots.
+struct Part {
+	std::string name;
+	const NativeLayer *slot = nullptr;
+};
+
+std::vector<Part> parts_of(const NativeScene &native)
+{
+	std::vector<Part> parts;
+	std::string above;
+	bool open = false;
+	for (const NativeLayer &layer : native.layers) {
+		if (layer.type == NativeLayer::Type::Slot) {
+			parts.push_back({"slot/" + layer.id, &layer});
+			above = layer.id;
+			open = false;
+		} else if (!open) {
+			parts.push_back({"layers/" + above, nullptr});
+			open = true;
+		}
+	}
+	return parts;
+}
+
+// Undoing something else can take a part away that came with a later publish.
+bool has_all_parts(obs_source_t *source, obs_data_t *link, const NativeScene &native)
+{
+	const std::vector<Placed> items = placed_items(obs_scene_from_source(source),
+						       obs_data_get_string(link, "overlay_id"),
+						       obs_data_get_string(link, "layout"));
+	for (const Part &part : parts_of(native))
+		if (std::none_of(items.begin(), items.end(),
+				 [&](const Placed &placed) { return placed.part == part.name; }))
+			return false;
+	return true;
 }
 
 // How the overlay's canvas sits on OBS's: as large as fits, in the middle.
@@ -195,28 +259,9 @@ void sync(obs_source_t *source, obs_data_t *link, const NativeScene &native, boo
 		return {nullptr, {}, false};
 	};
 
-	// What the overlay is made of, back to front: a slot, and one source for
-	// everything between two slots.
-	struct Part {
-		std::string name;
-		const NativeLayer *slot = nullptr;
-	};
-	std::vector<Part> parts;
-	std::string above;
-	bool open = false;
-	for (const NativeLayer &layer : native.layers) {
-		if (layer.type == NativeLayer::Type::Slot) {
-			parts.push_back({"slot/" + layer.id, &layer});
-			above = layer.id;
-			open = false;
-		} else if (!open) {
-			parts.push_back({"layers/" + above, nullptr});
-			open = true;
-		}
-	}
+	const std::vector<Part> parts = parts_of(native);
 
 	std::vector<obs_sceneitem_t *> order;
-	std::vector<obs_sceneitem_t *> kept;
 	for (const Part &part : parts) {
 		const Placed found = find(part.name);
 		obs_sceneitem_t *item = found.item;
@@ -228,6 +273,11 @@ void sync(obs_source_t *source, obs_data_t *link, const NativeScene &native, boo
 			} else {
 				const std::string base = part.slot->name.empty() ? "Slot" : part.slot->name;
 				const std::string name = free_name(base + " – " + obs_source_get_name(source));
+				// A slot that was here before shows the same again.
+				OBSDataAutoRelease choices = obs_data_get_obj(link, "choices");
+				if (choices)
+					obs_data_set_string(settings, "source_uuid",
+							    obs_data_get_string(choices, part.slot->id.c_str()));
 				OBSSourceAutoRelease made =
 					obs_source_create(slot_source_id, name.c_str(), settings, nullptr);
 				item = obs_scene_add(scene, made);
@@ -256,7 +306,6 @@ void sync(obs_source_t *source, obs_data_t *link, const NativeScene &native, boo
 			obs_sceneitem_set_visible(item, true);
 			obs_sceneitem_set_locked(item, true);
 		}
-		kept.push_back(item);
 		if (found.grouped)
 			continue;
 		if (move || is_new)
@@ -267,7 +316,9 @@ void sync(obs_source_t *source, obs_data_t *link, const NativeScene &native, boo
 	// Parts the overlay no longer has. A slot keeps what was chosen for it:
 	// it is hidden, not removed.
 	for (const Placed &placed : items) {
-		if (placed.part.empty() || std::find(kept.begin(), kept.end(), placed.item) != kept.end())
+		// A second copy of a part the user made is theirs.
+		if (placed.part.empty() ||
+		    std::any_of(parts.begin(), parts.end(), [&](const Part &part) { return part.name == placed.part; }))
 			continue;
 		if (placed.part.rfind("layers/", 0) == 0) {
 			obs_sceneitem_remove(placed.item);
@@ -331,14 +382,70 @@ void follow(obs_source_t *source, const NativeFeed &feed, bool again = false)
 	const std::shared_ptr<const NativeScene> native = feed.scene();
 	if (!link || !native)
 		return;
-	if (!again && native->signature == obs_data_get_string(link, "applied"))
+	const bool is_new = native->signature != obs_data_get_string(link, "applied");
+	if (!again && !is_new && has_all_parts(source, link, *native))
 		return;
-	sync(source, link, *native, again || obs_data_get_bool(link, "linked"));
+	// Only to put back what is missing, nothing else moves.
+	sync(source, link, *native, again || (is_new && obs_data_get_bool(link, "linked")));
 	obs_data_set_string(link, "applied", native->signature.c_str());
 	save_link(source, link);
 	obs_log(LOG_INFO, "Scene '%s' follows its overlay: %zu layers", obs_source_get_name(source),
 		native->layers.size());
 	obs_frontend_save();
+}
+
+// A scene mixes the sound of a source once, however often the source is in it,
+// but to OBS every slot is a source of its own. So of all that show the same
+// in a scene, one is heard. Also notes what the slots of Gleem scenes show.
+void look_after_slots()
+{
+	struct Look {
+		std::map<obs_source_t *, bool> sound;
+		std::set<std::string> heard;
+		bool slots = false;
+	} look;
+	obs_enum_scenes(
+		[](void *param, obs_source_t *source) {
+			auto *l = static_cast<Look *>(param);
+			l->heard.clear();
+			obs_scene_t *scene = obs_scene_from_source(source);
+			for (const bool slots : {false, true}) {
+				l->slots = slots;
+				obs_scene_enum_items(scene, hear_item<Look>, param);
+			}
+			return true;
+		},
+		&look);
+	for (const auto &[slot, sound] : look.sound)
+		set_slot_sound(slot, sound);
+
+	for (const auto &[uuid, feed] : feeds) {
+		OBSSourceAutoRelease source = obs_get_source_by_uuid(uuid.c_str());
+		OBSDataAutoRelease link = source ? link_of(source) : OBSDataAutoRelease();
+		if (!link)
+			continue;
+		OBSDataAutoRelease known = obs_data_get_obj(link, "choices");
+		OBSDataAutoRelease choices = obs_data_create();
+		if (known)
+			obs_data_apply(choices, known);
+		bool news = false;
+		for (const Placed &placed :
+		     placed_items(obs_scene_from_source(source), feed->overlay(), feed->layout())) {
+			if (placed.part.rfind("slot/", 0) != 0)
+				continue;
+			OBSDataAutoRelease settings = obs_source_get_settings(obs_sceneitem_get_source(placed.item));
+			const std::string choice = obs_data_get_string(settings, "source_uuid");
+			const std::string slot = placed.part.substr(strlen("slot/"));
+			if (choice == obs_data_get_string(choices, slot.c_str()))
+				continue;
+			obs_data_set_string(choices, slot.c_str(), choice.c_str());
+			news = true;
+		}
+		if (news) {
+			obs_data_set_obj(link, "choices", choices);
+			save_link(source, link);
+		}
+	}
 }
 
 void notify()
@@ -398,6 +505,7 @@ void on_frontend_event(enum obs_frontend_event event, void *)
 	case OBS_FRONTEND_EVENT_EXIT:
 		running = false;
 		feeds.clear();
+		release_slot_choices();
 		notify();
 		break;
 	default:
@@ -412,6 +520,12 @@ namespace native_scenes {
 void start()
 {
 	obs_frontend_add_event_callback(on_frontend_event, nullptr);
+	timer = new QTimer();
+	QObject::connect(timer, &QTimer::timeout, [] {
+		if (running && !feeds.empty())
+			look_after_slots();
+	});
+	timer->start(500);
 	NativeFeed::set_changed_callback(
 		[] { obs_queue_task(OBS_TASK_UI, [](void *) { follow_all(); }, nullptr, false); });
 }
@@ -420,8 +534,11 @@ void stop()
 {
 	NativeFeed::set_changed_callback(nullptr);
 	running = false;
+	delete timer;
+	timer = nullptr;
 	changed = nullptr;
 	feeds.clear();
+	release_slot_choices();
 }
 
 std::string add(const std::string &overlay, const std::string &name, const std::string &layout)

@@ -51,7 +51,7 @@ IrlStream parse_stream(const QJsonObject &object)
 	stream.encoder_connected = flag(object, "encoder_connected");
 	stream.rtt_ms = number(object, "rtt_ms");
 	stream.bitrate_bps = number(object, "bitrate_bps");
-	for (const QJsonValue &value : object.value(QLatin1String("links")).toArray()) {
+	for (const QJsonValue value : object.value(QLatin1String("links")).toArray()) {
 		const QJsonObject item = value.toObject();
 		IrlLink link;
 		link.iface = text(item, "iface");
@@ -73,7 +73,7 @@ bool parse_irl_devices(const std::string &body, std::vector<IrlDevice> &devices)
 	if (!list.isArray())
 		return false;
 
-	for (const QJsonValue &value : list.toArray()) {
+	for (const QJsonValue value : list.toArray()) {
 		const QJsonObject item = value.toObject();
 		IrlDevice device;
 		device.uuid = text(item, "uuid");

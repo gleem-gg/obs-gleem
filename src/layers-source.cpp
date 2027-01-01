@@ -27,6 +27,7 @@
 #include <obs-module.h>
 #include <obs.hpp>
 #include <plugin-support.h>
+#include <util/platform.h>
 
 #include <QImage>
 #include <QString>
@@ -51,8 +52,11 @@ struct Picture {
 		: file(path),
 		  image(QImage(QString::fromStdString(path)).convertToFormat(QImage::Format_RGBA8888_Premultiplied))
 	{
-		if (image.isNull())
+		if (image.isNull()) {
 			obs_log(LOG_WARNING, "Could not read a picture of an overlay");
+			// Loaded again the next time it is needed.
+			os_unlink(path.c_str());
+		}
 	}
 	~Picture()
 	{
@@ -84,6 +88,7 @@ struct Player {
 	Capture picture;
 	// What it was made from, to keep it while that stays the same.
 	std::string made_from;
+	bool attached = false;
 
 	Player(obs_source_t *source, const char *kind, obs_data_t *settings, const std::string &from)
 		: parent(source),
@@ -93,13 +98,18 @@ struct Player {
 		child = obs_source_create_private(kind, name.c_str(), settings);
 		if (!child)
 			return;
-		obs_source_add_active_child(parent, child);
 		audio = std::make_unique<AudioForwarder>(child, parent);
+	}
+	// From now on it is shown whenever the parent is.
+	void attach()
+	{
+		if (!attached)
+			attached = obs_source_add_active_child(parent, child);
 	}
 	~Player()
 	{
 		audio.reset();
-		if (child)
+		if (attached)
 			obs_source_remove_active_child(parent, child);
 		obs_source_release(child);
 	}
@@ -267,6 +277,11 @@ struct LayersSource {
 			next->box_width = static_cast<uint32_t>(std::ceil(right - left));
 			next->box_height = static_cast<uint32_t>(std::ceil(bottom - top));
 		}
+		// Last, and right before they are listed: a scene that is switched
+		// to in between would leave them asleep.
+		for (const Item &item : next->items)
+			if (item.player)
+				item.player->attach();
 		{
 			std::lock_guard lock(mutex);
 			content = next;

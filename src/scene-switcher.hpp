@@ -138,6 +138,8 @@ private:
 	enum class Watch { None, Normal, Closely } watch_ = Watch::None;
 
 	// Time between two answers that both said unhealthy, added up.
+	// The device that stands in while none is chosen.
+	std::string followed_;
 	std::chrono::steady_clock::duration unhealthy_for_{};
 	std::optional<std::chrono::steady_clock::time_point> unhealthy_at_;
 	// Requests failed since then, so nobody knows what happened meanwhile.

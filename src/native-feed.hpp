@@ -21,6 +21,7 @@
 #include "gleem-account.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -115,7 +116,13 @@ public:
 	static void set_changed_callback(std::function<void()> callback);
 
 private:
+	struct Failure {
+		int count = 0;
+		std::chrono::steady_clock::time_point retry_at{};
+	};
+
 	void run();
+	void start_browser();
 	bool take(const std::string &json, bool &pending, std::string &error);
 	bool download(NativeLayer &layer, std::string &error);
 	bool download_video(NativeLayer &layer, std::string &error);
@@ -140,6 +147,8 @@ private:
 	// With the page addresses, to notice a new one.
 	std::string applied_;
 	std::string saved_;
+	// Videos that did not load, by key. The feed's thread only.
+	std::map<std::string, Failure> failures_;
 
 	std::mutex callbacks_mutex_;
 	std::map<void *, Callback> callbacks_;

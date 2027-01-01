@@ -127,6 +127,9 @@ std::string api_error_code(const HttpResponse &response)
 
 FetchResult fetch_result(const HttpResponse &response)
 {
+	// An answer that broke off still has its status.
+	if (response.transport_failed())
+		return FetchResult::Failed;
 	if (response.status == 200)
 		return FetchResult::Ok;
 	if (response.status == 401)

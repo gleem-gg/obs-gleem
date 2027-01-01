@@ -48,7 +48,9 @@ On Windows, the installer puts the plugin in `C:\ProgramData\obs-studio\plugins\
 
 A slot only shows a source: the camera keeps its own filters and its own entry in the mixer, and can be in several slots, each with its own corners.
 
-Gleem's items are locked. If you move one anyway, the next time you publish puts it back; turn off **Move items when I publish changes on gleem.gg** to keep your positions. If you delete a slot in the editor, its item is only hidden in OBS. An HDR camera is shown in SDR in a slot.
+If several visible slots in a scene show the same source, its sound is mixed in once.
+
+Gleem's items are locked. To leave one out, hide it: a deleted one comes back. If you move one anyway, the next time you publish puts it back; turn off **Move items when I publish changes on gleem.gg** to keep your positions. If you delete a slot in the editor, its item is only hidden in OBS. An HDR camera is shown in SDR in a slot.
 
 ### Overlays as one source
 
@@ -78,7 +80,7 @@ Open the dock with **Docks → Gleem**. To switch scenes automatically, click **
 
 | Setting | What it does |
 | --- | --- |
-| IRL Sidekick | Whose stream decides. The default is the first one on the account, by name. |
+| IRL Sidekick | Whose stream decides. By default the one that streams; once it has, it stays that one until you change this setting or restart OBS. |
 | Online scene, Offline scene | The scenes to switch between. |
 | Highest RTT | A round trip above this counts as unhealthy. 0 accepts any. |
 | Switch to offline after | How long the stream has to be unhealthy first. The online scene comes back with the first healthy answer. |

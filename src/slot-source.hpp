@@ -38,6 +38,17 @@ std::string slot_source_kind(const std::string &slot);
 // Put an OBS source, by uuid, into a slot; empty takes it out.
 void set_slot_choice(obs_source_t *slot, const std::string &uuid);
 
+// What a slot shows right now, by uuid, or empty.
+std::string slot_shown(obs_source_t *slot);
+
+// Whether a slot passes the sound of its source on.
+void set_slot_sound(obs_source_t *slot, bool on);
+
+// A source made for a slot is in no scene, so it would be gone for good with
+// another choice or a deleted slot, also after undoing that. All that slots
+// have shown stay until this, before the scene collection closes.
+void release_slot_choices();
+
 // Make a new source of the kind the slot is for and put it in. Returns a
 // reference, or null when that is not possible.
 obs_source_t *create_slot_choice(obs_source_t *slot);

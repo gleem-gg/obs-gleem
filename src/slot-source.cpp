@@ -34,6 +34,25 @@
 
 namespace {
 
+std::mutex shown_mutex;
+std::vector<obs_source_t *> shown_before;
+
+void remember_choice(obs_source_t *source)
+{
+	std::vector<obs_source_t *> gone;
+	{
+		std::lock_guard lock(shown_mutex);
+		const auto removed = std::stable_partition(shown_before.begin(), shown_before.end(),
+							   [](obs_source_t *s) { return !obs_source_removed(s); });
+		gone.assign(removed, shown_before.end());
+		shown_before.erase(removed, shown_before.end());
+		if (std::find(shown_before.begin(), shown_before.end(), source) == shown_before.end())
+			shown_before.push_back(obs_source_get_ref(source));
+	}
+	for (obs_source_t *s : gone)
+		obs_source_release(s);
+}
+
 /**
  * A camera, game or other OBS source in the place and shape a slot has in the
  * Overlay Editor. The source stays an ordinary one with its own mixer entry
@@ -52,6 +71,7 @@ struct SlotSource {
 	float since_search = 0.0f;
 	// The chosen source contains this slot: no use in trying again.
 	bool refused = false;
+	std::atomic<bool> sound{true};
 
 	Capture picture;
 	ShapeEffect effect;
@@ -74,6 +94,8 @@ struct SlotSource {
 			std::lock_guard lock(mutex);
 			refused = true;
 		}
+		if (next)
+			remember_choice(next);
 		obs_source_t *previous;
 		{
 			std::lock_guard lock(mutex);
@@ -179,6 +201,20 @@ void load(void *data, obs_data_t *)
 	static_cast<SlotSource *>(data)->search();
 }
 
+// The source may have a new name, or have been found by it under a new id.
+void save(void *data, obs_data_t *settings)
+{
+	auto *s = static_cast<SlotSource *>(data);
+	OBSSourceAutoRelease child = s->get_child();
+	if (!child)
+		return;
+	obs_data_set_string(settings, "source_uuid", obs_source_get_uuid(child));
+	obs_data_set_string(settings, "source_name", obs_source_get_name(child));
+	std::lock_guard lock(s->mutex);
+	s->child_uuid = obs_source_get_uuid(child);
+	s->child_name = obs_source_get_name(child);
+}
+
 void get_defaults(obs_data_t *settings)
 {
 	obs_data_set_default_int(settings, "width", 640);
@@ -231,6 +267,44 @@ void video_render(void *data, gs_effect_t *)
 		draw_shape(PageBlending(), texture, look);
 }
 
+// From OBS 32 on, a source that is live in several places is left out of its
+// scenes and mixed once by OBS itself. Counts as OBS does just before this.
+bool obs_mixes_itself(obs_source_t *source)
+{
+	struct Count {
+		obs_source_t *source;
+		int times = 0;
+	} count{source};
+	obs_enum_canvases(
+		[](void *param, obs_canvas_t *canvas) {
+			for (uint32_t i = 0; i < MAX_CHANNELS; i++) {
+				OBSSourceAutoRelease top = obs_canvas_get_channel(canvas, i);
+				if (!top || !obs_source_active(top) || obs_source_removed(top))
+					continue;
+				obs_source_enum_active_tree(
+					top,
+					[](obs_source_t *, obs_source_t *child, void *param) {
+						auto *c = static_cast<Count *>(param);
+						c->times += child == c->source;
+					},
+					param);
+			}
+			return true;
+		},
+		&count);
+	return count.times > 1;
+}
+
+bool passes_sound(const SlotSource &slot, obs_source_t *child)
+{
+	static const bool obs_counts = obs_get_version() >= MAKE_SEMANTIC_VERSION(32, 0, 0);
+	const uint32_t flags = obs_source_get_output_flags(child);
+	if (obs_counts && obs_source_get_type(child) == OBS_SOURCE_TYPE_INPUT && (flags & OBS_SOURCE_AUDIO) &&
+	    !(flags & OBS_SOURCE_COMPOSITE))
+		return !obs_mixes_itself(child);
+	return slot.sound;
+}
+
 // Pass the source's sound on as a scene does, so it keeps its own volume,
 // tracks and mixer entry.
 bool audio_render(void *data, uint64_t *ts_out, struct obs_source_audio_mix *output, uint32_t mixers, size_t channels,
@@ -241,7 +315,7 @@ bool audio_render(void *data, uint64_t *ts_out, struct obs_source_audio_mix *out
 	if (!child || obs_source_audio_pending(child))
 		return false;
 	const uint64_t timestamp = obs_source_get_audio_timestamp(child);
-	if (!timestamp)
+	if (!timestamp || !passes_sound(*s, child))
 		return false;
 
 	struct obs_source_audio_mix mix;
@@ -324,6 +398,28 @@ std::vector<std::pair<std::string, std::string>> slot_choices(obs_source_t *slot
 	return search.found;
 }
 
+std::string slot_shown(obs_source_t *slot)
+{
+	OBSSourceAutoRelease child = static_cast<SlotSource *>(obs_obj_get_data(slot))->get_child();
+	return child ? obs_source_get_uuid(child) : "";
+}
+
+void set_slot_sound(obs_source_t *slot, bool on)
+{
+	static_cast<SlotSource *>(obs_obj_get_data(slot))->sound = on;
+}
+
+void release_slot_choices()
+{
+	std::vector<obs_source_t *> all;
+	{
+		std::lock_guard lock(shown_mutex);
+		all.swap(shown_before);
+	}
+	for (obs_source_t *s : all)
+		obs_source_release(s);
+}
+
 std::string slot_source_kind(const std::string &slot)
 {
 	std::vector<const char *> kinds;
@@ -358,6 +454,10 @@ void set_slot_choice(obs_source_t *slot, const std::string &uuid)
 {
 	OBSDataAutoRelease settings = obs_data_create();
 	obs_data_set_string(settings, "source_uuid", uuid.c_str());
+	// The slot takes it with the next frame. Until then nobody else may hold it.
+	OBSSourceAutoRelease chosen = uuid.empty() ? nullptr : obs_get_source_by_uuid(uuid.c_str());
+	if (chosen)
+		remember_choice(chosen);
 	obs_source_update(slot, settings);
 }
 
@@ -399,6 +499,7 @@ void register_slot_source()
 	info.destroy = destroy;
 	info.update = update;
 	info.load = load;
+	info.save = save;
 	info.get_defaults = get_defaults;
 	info.get_properties = get_properties;
 	info.get_width = get_width;

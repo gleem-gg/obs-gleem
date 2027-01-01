@@ -452,10 +452,17 @@ std::vector<const char *> source_kinds(const std::string &slot)
 
 } // namespace
 
+const char *source_kind_name(const char *kind)
+{
+	// Null for an unknown kind, which OBS cannot take as a question.
+	const char *id = obs_get_latest_input_type_id(kind);
+	return id ? obs_source_get_display_name(id) : nullptr;
+}
+
 std::string slot_source_kind(const std::string &slot)
 {
 	for (const char *kind : source_kinds(slot))
-		if (obs_source_get_display_name(obs_get_latest_input_type_id(kind)))
+		if (source_kind_name(kind))
 			return kind;
 	return {};
 }
@@ -487,14 +494,14 @@ obs_source_t *create_slot_choice(obs_source_t *slot)
 
 obs_source_t *create_slot_choice(obs_source_t *slot, const std::string &kind, obs_data_t *first_settings)
 {
-	if (kind.empty())
-		return nullptr;
 	const char *id = obs_get_latest_input_type_id(kind.c_str());
+	if (!id)
+		return nullptr;
 
 	OBSDataAutoRelease settings = obs_source_get_settings(slot);
 	std::string base = obs_data_get_string(settings, "slot_name");
 	if (base.empty())
-		base = obs_source_get_display_name(id);
+		base = source_kind_name(kind.c_str());
 	std::string name = base;
 	for (int i = 2;; i++) {
 		OBSSourceAutoRelease taken = obs_get_source_by_name(name.c_str());

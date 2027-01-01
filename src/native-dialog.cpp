@@ -313,10 +313,9 @@ private:
 		combo->addItem(text("Gleem.Slot.Nothing"), "");
 		const std::string kind = slot_source_kind(slot.kind);
 		if (!kind.empty())
-			combo->addItem(text("Gleem.Native.NewOf")
-					       .arg(QString::fromUtf8(obs_source_get_display_name(
-						       obs_get_latest_input_type_id(kind.c_str())))),
-				       new_source);
+			combo->addItem(
+				text("Gleem.Native.NewOf").arg(QString::fromUtf8(source_kind_name(kind.c_str()))),
+				new_source);
 		for (const auto &[choice, name] : slot_choices(source))
 			combo->addItem(from(name), from(choice));
 		if (!slot.choice.empty() && combo->findData(from(slot.choice)) < 0)

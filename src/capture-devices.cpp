@@ -18,6 +18,8 @@
 
 #include "capture-devices.hpp"
 
+#include "slot-source.hpp"
+
 #include <obs-module.h>
 
 #include <QJsonDocument>
@@ -74,7 +76,7 @@ const char *asking_kind(const std::string &slot)
 #else
 	if (slot == "game" || slot == "screen")
 		for (const char *kind : {"pipewire-screen-capture-source", "pipewire-desktop-capture-source"})
-			if (obs_source_get_display_name(obs_get_latest_input_type_id(kind)))
+			if (source_kind_name(kind))
 				return kind;
 #endif
 	return nullptr;
@@ -98,8 +100,7 @@ struct Found {
 
 void find_in(const Place &place, std::vector<Found> &found)
 {
-	const char *id = obs_get_latest_input_type_id(place.kind);
-	const char *name = obs_source_get_display_name(id);
+	const char *name = source_kind_name(place.kind);
 	if (!name)
 		return;
 	if (!place.property) {
@@ -110,7 +111,8 @@ void find_in(const Place &place, std::vector<Found> &found)
 	// Some sources only know their devices once there is one. It captures
 	// nothing, as nothing is chosen.
 	OBSDataAutoRelease settings = obs_data_create_from_json(place.with);
-	OBSSourceAutoRelease source = obs_source_create_private(id, "Gleem", settings);
+	OBSSourceAutoRelease source =
+		obs_source_create_private(obs_get_latest_input_type_id(place.kind), "Gleem", settings);
 	obs_properties_t *props = source ? obs_source_properties(source) : nullptr;
 	if (!props)
 		return;
@@ -169,8 +171,7 @@ CaptureDevices list_capture_devices(const std::string &slot)
 		return result;
 	}
 	for (const Place &place : places(slot))
-		result.supported = result.supported ||
-				   obs_source_get_display_name(obs_get_latest_input_type_id(place.kind));
+		result.supported = result.supported || source_kind_name(place.kind);
 	for (Found &found : find_all(slot))
 		result.devices.push_back(std::move(found.device));
 	return result;

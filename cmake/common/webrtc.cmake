@@ -32,8 +32,6 @@ block()
   set(CMAKE_COMPILE_WARNING_AS_ERROR OFF)
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)
   set(BUILD_SHARED_LIBS OFF)
-  # usrsctp has its own struct inpcb, which clashes with the one in Apple's modules.
-  set(CMAKE_XCODE_ATTRIBUTE_CLANG_ENABLE_MODULES NO)
   FetchContent_MakeAvailable(libdatachannel)
 endblock()
 
@@ -46,6 +44,9 @@ foreach(
     get_target_property(_type ${_target} TYPE)
     if(NOT _type STREQUAL "INTERFACE_LIBRARY")
       target_compile_options(${_target} PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
+      # usrsctp has its own struct inpcb, which clashes with the one in Apple's
+      # modules. Xcode takes this from the target, not from the directory.
+      set_target_properties(${_target} PROPERTIES XCODE_ATTRIBUTE_CLANG_ENABLE_MODULES NO)
     endif()
   endif()
 endforeach()

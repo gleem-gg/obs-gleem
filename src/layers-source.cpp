@@ -231,6 +231,8 @@ struct LayersSource {
 			item.x = static_cast<float>(layer.x);
 			item.y = static_cast<float>(layer.y);
 			if (layer.type == NativeLayer::Type::Picture) {
+				if (layer.file.empty())
+					continue;
 				for (const Item &known : before ? before->items : std::vector<Item>())
 					if (known.picture && known.picture->file == layer.file)
 						item.picture = known.picture;

@@ -431,16 +431,23 @@ bool NativeFeed::take(const std::string &json, bool &pending, std::string &error
 			return true;
 	}
 	bool videos = false;
+	bool complete = true;
 	for (NativeLayer &layer : scene->layers) {
-		if (layer.type == NativeLayer::Type::Picture && !download(layer, error))
-			return false;
+		if (layer.type == NativeLayer::Type::Picture && !download(layer, error)) {
+			layer.file.clear();
+			complete = false;
+		}
 		videos = videos || layer.type == NativeLayer::Type::Video;
 	}
+	if (stopping_)
+		return false;
+	// The first time the rest does not wait for a video or a picture that is
+	// not to be had; a change does, with the scene before it still on.
+	if ((videos || !complete) && !this->scene())
+		publish(std::make_shared<NativeScene>(*scene));
+	if (!complete)
+		return false;
 	if (videos) {
-		// The first time the rest does not wait for a video; a change does,
-		// with the scene before it still on.
-		if (!this->scene())
-			publish(std::make_shared<NativeScene>(*scene));
 		for (NativeLayer &layer : scene->layers)
 			if (layer.type == NativeLayer::Type::Video && !download_video(layer, error))
 				return false;

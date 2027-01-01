@@ -17,19 +17,17 @@
  */
 
 #include "sidekick-source.hpp"
-
 #include "gleem-account.hpp"
-#include "sign-in-dialog.hpp"
+#include "source-common.hpp"
 
 #include <obs-module.h>
 #include <obs.hpp>
 #include <plugin-support.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <deque>
-#include <vector>
-#include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -104,7 +102,7 @@ struct SidekickSource {
 
 	std::mutex mutex;
 	std::condition_variable wake;
-	bool stopping = false;
+	std::atomic<bool> stopping{false};
 	bool reconnect = false;
 	std::string uuid;
 	bool hw_decode = true;
@@ -115,49 +113,7 @@ struct SidekickSource {
 
 	std::thread worker;
 
-	// Audio from the child, handed to this source by its own thread. The
-	// child calls back while holding its filter and audio locks, and the
-	// graphics thread takes this source's filter lock and then the child's
-	// (get_width), so outputting from inside the callback deadlocks OBS.
-	struct AudioChunk {
-		std::vector<float> planes[MAX_AUDIO_CHANNELS];
-		uint32_t frames = 0;
-		uint64_t timestamp = 0;
-	};
-	std::mutex audio_mutex;
-	std::condition_variable audio_wake;
-	std::deque<AudioChunk> audio_queue;
-	bool audio_stopping = false;
-	std::thread audio_worker;
-
-	void audio_run()
-	{
-		const struct audio_output_info *info = audio_output_get_info(obs_get_audio());
-
-		while (true) {
-			AudioChunk chunk;
-			{
-				std::unique_lock lock(audio_mutex);
-				audio_wake.wait(lock, [this] { return audio_stopping || !audio_queue.empty(); });
-				if (audio_stopping)
-					return;
-				chunk = std::move(audio_queue.front());
-				audio_queue.pop_front();
-			}
-
-			struct obs_source_audio audio = {};
-			for (size_t i = 0; i < MAX_AUDIO_CHANNELS; i++)
-				audio.data[i] = chunk.planes[i].empty()
-							? nullptr
-							: reinterpret_cast<const uint8_t *>(chunk.planes[i].data());
-			audio.frames = chunk.frames;
-			audio.timestamp = chunk.timestamp;
-			audio.format = AUDIO_FORMAT_FLOAT_PLANAR;
-			audio.speakers = info->speakers;
-			audio.samples_per_sec = info->samples_per_sec;
-			obs_source_output_audio(source, &audio);
-		}
-	}
+	std::unique_ptr<AudioForwarder> audio;
 
 	// Worker thread only.
 	std::string applied_uuid;
@@ -175,25 +131,8 @@ struct SidekickSource {
 				obs_log(LOG_WARNING, "'%s': %s", obs_source_get_name(source), message.c_str());
 			status = next;
 			error = message;
-			refresh_properties();
+			refresh_source_properties(source);
 		}
-	}
-
-	// Let an open properties window show the new status.
-	void refresh_properties()
-	{
-		obs_weak_source_t *weak = obs_source_get_weak_source(source);
-		obs_queue_task(
-			OBS_TASK_UI,
-			[](void *param) {
-				auto *weak = static_cast<obs_weak_source_t *>(param);
-				if (obs_source_t *strong = obs_weak_source_get_source(weak)) {
-					obs_source_update_properties(strong);
-					obs_source_release(strong);
-				}
-				obs_weak_source_release(weak);
-			},
-			weak, false);
 	}
 
 	void apply_child(const std::string &input, bool hw)
@@ -302,7 +241,9 @@ struct SidekickSource {
 			if ((child_input.empty() || stale || force) && now >= next_attempt) {
 				std::string url;
 				std::string error;
-				if (!account.playback_url(want_uuid, url, error)) {
+				if (!account.playback_url(want_uuid, url, error, &stopping)) {
+					if (stopping)
+						return;
 					next_attempt = now + retry_after_error;
 					set_status(Status::Error, error);
 					continue;
@@ -314,34 +255,6 @@ struct SidekickSource {
 	}
 };
 
-void forward_audio(void *param, obs_source_t *, const struct audio_data *data, bool muted)
-{
-	if (muted || data->frames == 0)
-		return;
-
-	auto *s = static_cast<SidekickSource *>(param);
-	const size_t channels = audio_output_get_channels(obs_get_audio());
-
-	SidekickSource::AudioChunk chunk;
-	chunk.frames = data->frames;
-	chunk.timestamp = data->timestamp;
-	for (size_t i = 0; i < channels && i < MAX_AUDIO_CHANNELS; i++) {
-		if (!data->data[i])
-			continue;
-		const auto *samples = reinterpret_cast<const float *>(data->data[i]);
-		chunk.planes[i].assign(samples, samples + data->frames);
-	}
-
-	{
-		std::lock_guard lock(s->audio_mutex);
-		// A stalled consumer must not grow without bound: about two seconds.
-		if (s->audio_queue.size() >= 100)
-			s->audio_queue.pop_front();
-		s->audio_queue.push_back(std::move(chunk));
-	}
-	s->audio_wake.notify_one();
-}
-
 const char *get_name(void *)
 {
 	return obs_module_text("Gleem.Source.Name");
@@ -350,6 +263,11 @@ const char *get_name(void *)
 void update(void *data, obs_data_t *settings)
 {
 	auto *s = static_cast<SidekickSource *>(data);
+	// Kept for when the list is not there. Not done while the properties are
+	// only being opened: OBS would ask to save changes nobody made.
+	if (const std::optional<IrlDevice> device =
+		    GleemAccount::instance().device(obs_data_get_string(settings, "device_uuid")))
+		obs_data_set_string(settings, "device_name", device->name.c_str());
 	{
 		std::lock_guard lock(s->mutex);
 		s->uuid = obs_data_get_string(settings, "device_uuid");
@@ -374,8 +292,7 @@ void *create(obs_data_t *settings, obs_source_t *source)
 		delete s;
 		return nullptr;
 	}
-	s->audio_worker = std::thread(&SidekickSource::audio_run, s);
-	obs_source_add_audio_capture_callback(s->child, forward_audio, s);
+	s->audio = std::make_unique<AudioForwarder>(s->child, source);
 
 	update(s, settings);
 	GleemAccount::instance().watch();
@@ -386,14 +303,7 @@ void *create(obs_data_t *settings, obs_source_t *source)
 void destroy(void *data)
 {
 	auto *s = static_cast<SidekickSource *>(data);
-	obs_source_remove_audio_capture_callback(s->child, forward_audio, s);
-	{
-		std::lock_guard lock(s->audio_mutex);
-		s->audio_stopping = true;
-	}
-	s->audio_wake.notify_all();
-	if (s->audio_worker.joinable())
-		s->audio_worker.join();
+	s->audio.reset();
 
 	{
 		std::lock_guard lock(s->mutex);
@@ -414,21 +324,6 @@ void get_defaults(obs_data_t *settings)
 	obs_data_set_default_bool(settings, "close_when_hidden", false);
 }
 
-bool device_modified(obs_properties_t *, obs_property_t *, obs_data_t *settings)
-{
-	const std::string uuid = obs_data_get_string(settings, "device_uuid");
-	if (const std::optional<IrlDevice> device = GleemAccount::instance().device(uuid))
-		obs_data_set_string(settings, "device_name", device->name.c_str());
-	return false;
-}
-
-bool sign_in_clicked(obs_properties_t *, obs_property_t *, void *)
-{
-	// The dialog is non-modal; it refreshes the properties when it closes.
-	SignInDialog::run();
-	return false;
-}
-
 bool reconnect_clicked(obs_properties_t *, obs_property_t *, void *data)
 {
 	auto *s = static_cast<SidekickSource *>(data);
@@ -440,16 +335,6 @@ bool reconnect_clicked(obs_properties_t *, obs_property_t *, void *data)
 		s->wake.notify_all();
 	}
 	return false;
-}
-
-// A read-only row: `label` on the left, `value` beside it.
-obs_property_t *add_info(obs_properties_t *props, const char *name, const char *label, const std::string &value,
-			 enum obs_text_info_type type = OBS_TEXT_INFO_NORMAL)
-{
-	obs_property_t *p = obs_properties_add_text(props, name, label, OBS_TEXT_INFO);
-	obs_property_set_long_description(p, value.c_str());
-	obs_property_text_set_info_type(p, type);
-	return p;
 }
 
 enum obs_text_info_type status_type(Status status)
@@ -464,31 +349,6 @@ enum obs_text_info_type status_type(Status status)
 	default:
 		return OBS_TEXT_INFO_NORMAL;
 	}
-}
-
-obs_properties_t *account_group(GleemAccount &account)
-{
-	obs_properties_t *group = obs_properties_create();
-	const char *label = obs_module_text("Gleem.Account.Label");
-
-	switch (account.mode()) {
-	case AuthMode::Environment:
-		add_info(group, "account", label, obs_module_text("Gleem.Account.Rental"));
-		break;
-	case AuthMode::OAuth: {
-		const std::string name = account.account_name();
-		add_info(group, "account", label, name.empty() ? obs_module_text("Gleem.Account.SignedIn") : name);
-		obs_properties_add_button2(group, "sign_in", obs_module_text("Gleem.Account.Manage"), sign_in_clicked,
-					   nullptr);
-		break;
-	}
-	case AuthMode::None:
-		add_info(group, "account", label, obs_module_text("Gleem.Account.SignedOut"), OBS_TEXT_INFO_WARNING);
-		obs_properties_add_button2(group, "sign_in", obs_module_text("Gleem.SignIn.Button"), sign_in_clicked,
-					   nullptr);
-		break;
-	}
-	return group;
 }
 
 obs_properties_t *device_group(SidekickSource *s, GleemAccount &account)
@@ -525,7 +385,6 @@ obs_properties_t *device_group(SidekickSource *s, GleemAccount &account)
 					  obs_module_text("Gleem.Source.MissingSuffix");
 		obs_property_list_add_string(list, label.c_str(), selected.c_str());
 	}
-	obs_property_set_modified_callback(list, device_modified);
 	obs_property_set_enabled(list, account.signed_in());
 
 	if (s) {
@@ -618,26 +477,8 @@ void hide(void *data)
 
 } // namespace
 
-void refresh_sidekick_properties()
-{
-	obs_queue_task(
-		OBS_TASK_UI,
-		[](void *) {
-			obs_enum_sources(
-				[](void *, obs_source_t *source) {
-					if (strcmp(obs_source_get_unversioned_id(source), source_id) == 0)
-						obs_source_update_properties(source);
-					return true;
-				},
-				nullptr);
-		},
-		nullptr, false);
-}
-
 void register_sidekick_source()
 {
-	GleemAccount::instance().set_devices_changed_callback(refresh_sidekick_properties);
-
 	struct obs_source_info info = {};
 	info.id = source_id;
 	info.type = OBS_SOURCE_TYPE_INPUT;

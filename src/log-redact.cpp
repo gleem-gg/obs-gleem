@@ -20,6 +20,7 @@
 
 #include <util/base.h>
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -29,7 +30,9 @@ namespace {
 log_handler_t previous_handler = nullptr;
 void *previous_param = nullptr;
 
-constexpr const char *marker = ":play:";
+// What comes right before a secret: an IRL Sidekick's play ticket, and the
+// token in an overlay's or widget's address.
+constexpr const char *markers[] = {":play:", "/overlay/s/", "/overlay/w/"};
 
 bool is_ticket_char(char c)
 {
@@ -53,36 +56,42 @@ void redacting_handler(int level, const char *format, va_list args, void *)
 	vsnprintf(buffer, sizeof(buffer), format, copy);
 	va_end(copy);
 
-	if (!strstr(buffer, marker)) {
+	bool secret = false;
+	for (const char *marker : markers)
+		secret = secret || strstr(buffer, marker);
+	if (!secret) {
 		previous_handler(level, format, args, previous_param);
 		return;
 	}
 
-	call_previous(level, "%s", redact_play_tickets(buffer).c_str());
+	call_previous(level, "%s", redact_secrets(buffer).c_str());
 }
 
 } // namespace
 
-std::string redact_play_tickets(const std::string &text)
+std::string redact_secrets(const std::string &text)
 {
 	std::string out;
 	out.reserve(text.size());
-	const size_t marker_length = strlen(marker);
 	size_t pos = 0;
 
 	while (true) {
-		const size_t found = text.find(marker, pos);
-		if (found == std::string::npos) {
+		size_t secret = std::string::npos;
+		for (const char *marker : markers) {
+			const size_t found = text.find(marker, pos);
+			if (found != std::string::npos)
+				secret = std::min(secret, found + strlen(marker));
+		}
+		if (secret == std::string::npos) {
 			out.append(text, pos, std::string::npos);
 			return out;
 		}
 
-		size_t end = found + marker_length;
-		out.append(text, pos, end - pos);
-		while (end < text.size() && is_ticket_char(text[end]))
-			end++;
+		out.append(text, pos, secret - pos);
 		out.append("[redacted]");
-		pos = end;
+		pos = secret;
+		while (pos < text.size() && is_ticket_char(text[pos]))
+			pos++;
 	}
 }
 

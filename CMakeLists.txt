@@ -63,6 +63,10 @@ target_sources(
     src/sign-in-dialog.hpp
     src/sidekick-source.cpp
     src/sidekick-source.hpp
+    src/overlay-source.cpp
+    src/overlay-source.hpp
+    src/source-common.cpp
+    src/source-common.hpp
     src/log-redact.cpp
     src/log-redact.hpp
 )

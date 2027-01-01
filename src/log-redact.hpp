@@ -22,8 +22,10 @@
 
 // A pull URL carries its play ticket after ":play:". Anyone holding it can
 // watch the stream, and OBS's Media Source logs its input whenever a
-// connection fails, so every OBS log line passes through here first.
-std::string redact_play_tickets(const std::string &text);
+// connection fails. An overlay's address is as secret, and OBS's Browser
+// Source names it with every error of the page. So every OBS log line passes
+// through here first.
+std::string redact_secrets(const std::string &text);
 
 void install_log_redaction();
 void remove_log_redaction();

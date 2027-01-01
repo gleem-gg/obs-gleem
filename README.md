@@ -1,16 +1,17 @@
 # Gleem for OBS
 
-An OBS Studio plugin that adds a **Gleem IRL Sidekick** source: sign in to Gleem once, pick your IRL Sidekick from a list, and its stream plays in your scene. No URL to copy from the dashboard.
+An OBS Studio plugin that brings your Gleem overlays and your IRL Sidekick into OBS: sign in to Gleem once, then pick them from a list. No URL to copy from the dashboard.
 
 ## Features
 
+- **Gleem Overlay source.** Shows a scene from the Overlay Editor, landscape or vertical, drawn by OBS's own Browser Source. What you publish on gleem.gg shows up by itself.
 - **Gleem IRL Sidekick source.** It behaves like a Media Source, and decoding is done by OBS's own Media Source. Audio filters, monitoring, the mixer and sync offset work as usual.
 - **Sign in with Gleem.** Uses the OAuth device flow: the plugin opens `gleem.gg/activate`, you approve, and that is all. Tokens refresh on their own.
 - **Waits for your stream.** The source only connects while ingest has your stream. When you go live again it picks the stream back up within a few seconds, with nothing to click.
-- **Your stream URL stays private.**
-  - The pull URL holds a secret ticket, so the plugin keeps it in memory only. It is never written to the scene collection.
-  - The ticket is replaced with `[redacted]` in the OBS log file.
-  - If you ask for a new URL in the dashboard, the source fetches it by itself.
+- **Your stream and overlay URLs stay private.**
+  - They hold a secret, so the plugin keeps them in memory only. They are never written to the scene collection.
+  - The secret is replaced with `[redacted]` in the OBS log file.
+  - If you ask for a new URL on gleem.gg, the source fetches it by itself; for an overlay that takes up to a minute.
 - **Rented Gleem OBS machines** sign in automatically through the token the machine provides.
 
 ## Installation
@@ -30,6 +31,16 @@ On Windows, the installer puts the plugin in `C:\ProgramData\obs-studio\plugins\
 
 ## Usage
 
+### Overlays
+
+1. Publish an overlay in the Overlay Editor on gleem.gg.
+2. In a scene, add a source with **+** and choose **Gleem Overlay**.
+3. Sign in if you have not yet, then pick the overlay and its layout.
+
+If you signed in with version 0.1, click **Allow access to your overlays** and approve once more. The source needs an OBS with the Browser Source, which some Linux packages leave out.
+
+### IRL Sidekick
+
 1. In a scene, add a source with **+** and choose **Gleem IRL Sidekick**.
 2. Click **Sign in with Gleem**. Your browser opens gleem.gg; check that it shows the same code, then approve.
 3. Pick your IRL Sidekick from the list and click **OK**.
@@ -44,7 +55,7 @@ The source's properties show its current status, such as "Waiting for the IRL Si
 
 ### Rented Gleem OBS machines
 
-When OBS gets a token in `GLEEM_API_TOKEN` (and optionally `GLEEM_API_URL`), the plugin uses it and hides sign-in. That token needs the `irl:read` scope.
+When OBS gets a token in `GLEEM_API_TOKEN` (and optionally `GLEEM_API_URL`), the plugin uses it and hides sign-in. That token needs the `irl:read` scope, and `overlays:read` for overlays, which rentals do not grant yet.
 
 ## Development
 
@@ -97,10 +108,12 @@ flatpak run --command=sh com.obsproject.Studio -c 'export XDG_CONFIG_HOME=/tmp/o
 | File | Role |
 | --- | --- |
 | `src/sidekick-source.cpp` | The source. It wraps a private `ffmpeg_source`, renders its video, and passes its audio on through `obs_source_output_audio`, so filters apply. A worker thread connects only while gleem.gg reports the device as `ingest.publishing`, and stops the child's reconnect attempts otherwise. |
+| `src/overlay-source.cpp` | The overlay source. It wraps a private `browser_source` and checks the overlay's address every minute. |
+| `src/source-common.cpp` | What both sources share: passing on a wrapped source's audio, and the account part of the properties. |
 | `src/gleem-account.cpp` | Sign-in, token refresh (the refresh token rotates on each use, so refreshes are serialised), and one shared poll of `GET /api/v1/irl/devices` every 5 seconds while any source exists. |
-| `src/log-redact.cpp` | Wraps OBS's log handler and redacts play tickets. FFmpeg's own messages that bypass OBS's log, written straight to stderr, are not covered. |
+| `src/log-redact.cpp` | Wraps OBS's log handler and redacts play tickets and overlay addresses. FFmpeg's own messages that bypass OBS's log, written straight to stderr, are not covered. |
 
-The pull URL comes from `GET /api/v1/irl/devices/{uuid}/playback` (scope `irl:read`).
+The pull URL comes from `GET /api/v1/irl/devices/{uuid}/playback` (scope `irl:read`), an overlay's from `GET /api/v1/overlays/{id}` (scope `overlays:read`).
 
 ## License
 

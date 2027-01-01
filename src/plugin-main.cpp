@@ -18,8 +18,10 @@
 
 #include "gleem-account.hpp"
 #include "log-redact.hpp"
+#include "overlay-source.hpp"
 #include "sidekick-source.hpp"
 #include "sign-in-dialog.hpp"
+#include "source-common.hpp"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -46,7 +48,9 @@ bool obs_module_load(void)
 	install_log_redaction();
 
 	GleemAccount::instance().load();
+	GleemAccount::instance().set_changed_callback(refresh_gleem_properties);
 	register_sidekick_source();
+	register_overlay_source();
 	obs_frontend_add_tools_menu_item(
 		obs_module_text("Gleem.Menu.Account"), [](void *) { SignInDialog::run(); }, nullptr);
 

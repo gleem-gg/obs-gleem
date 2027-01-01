@@ -20,6 +20,7 @@
 
 #include "capture-devices.hpp"
 #include "gleem-account.hpp"
+#include "native-feed.hpp"
 #include "native-scenes.hpp"
 #include "slot-source.hpp"
 
@@ -379,6 +380,7 @@ void RemoteSetup::run()
 			want_state_ = false;
 			failures_ = 0;
 		}
+		NativeFeed::set_being_edited(editor_open());
 		std::unique_lock lock(mutex_);
 		wake_.wait_for(lock, std::chrono::seconds(wait), [this] { return stopping_ || wake_now_; });
 	}
